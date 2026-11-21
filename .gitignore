@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+*.pem
+node_modules/
+.venv/
+__pycache__/
+.next/
+.worktrees/
+.DS_Store

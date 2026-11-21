@@ -1,0 +1,680 @@
+{
+ "description": "OMG 중계 일정 파서 정답 데이터. 2026-11-21 담당자(Pion) 답변으로 확정된 규칙만 담음. 'td'가 없는 사례는 TD 추론 규칙이 미확정이라 검사하지 않음.",
+ "source_snapshot": "fixtures/calendar_snapshot_2026-11-21.json",
+ "cases": [
+  {
+   "event_id": "9618lenki6lmb2h28ag5s2gs8k",
+   "title": "이창섭콘서트(수원)-추(컬쳐몬스터)",
+   "location": "선겸(TD-300)-대희(60).희관(60).민우(60)",
+   "start": "2026-11-07",
+   "end": "2026-11-09",
+   "rules": [
+    "TD비(TD-300)",
+    "외주 인건비",
+    "견적"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "추",
+    "status": "확정",
+    "td": [
+     {
+      "name": "선겸",
+      "fee": 300
+     }
+    ],
+    "pay": [
+     {
+      "name": "대희",
+      "amount": 60,
+      "kind": "인건비"
+     },
+     {
+      "name": "희관",
+      "amount": 60,
+      "kind": "인건비"
+     },
+     {
+      "name": "민우",
+      "amount": 60,
+      "kind": "인건비"
+     }
+    ],
+    "quote": 700,
+    "settlement_month": "2026-11",
+    "in_settlement": true
+   }
+  },
+  {
+   "event_id": "c7gjn45049pvv8iolt0280bcgs",
+   "title": "이창섭콘서트(전주)-추(컬쳐몬스터)",
+   "location": "선겸(TD)-대희(80).희관(80).효준(80)-효진",
+   "start": "2026-11-14",
+   "end": "2026-11-16",
+   "rules": [
+    "TD 비용 없음(TD)",
+    "내부 직원(-뒤)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "추",
+    "td": [
+     {
+      "name": "선겸",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "대희",
+      "amount": 80,
+      "kind": "인건비"
+     },
+     {
+      "name": "희관",
+      "amount": 80,
+      "kind": "인건비"
+     },
+     {
+      "name": "효준",
+      "amount": 80,
+      "kind": "인건비"
+     }
+    ],
+    "internal": [
+     "효진"
+    ],
+    "quote": 700
+   }
+  },
+  {
+   "event_id": "_6gs42dpm68skaba58h334b9k6p0kcba18gr32b9h612jeca684pk6ci664",
+   "title": "김종국콘서트중계(성남)-광(임팩트)",
+   "location": "희웅(TD)-규.경섭(60)",
+   "start": "2026-11-28",
+   "end": "2026-11-30",
+   "rules": [
+    "금액 없는 규=만규 감독(배치O·정산X)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "td": [
+     {
+      "name": "희웅",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "경섭",
+      "amount": 60,
+      "kind": "인건비"
+     }
+    ],
+    "unpaid_directors": [
+     "규"
+    ]
+   }
+  },
+  {
+   "event_id": "_88pkaghj6kqjcb9o6t23ib9k75246b9p6osj8b9i74rj8g9k8cqjcdpp6k",
+   "title": "이예준콘서트촬영-희웅",
+   "location": "규.상민(30).재윤(장비40).승훈(짐벌55)",
+   "start": "2026-11-14",
+   "end": "2026-11-16",
+   "rules": [
+    "장비 지참=장비 포함 인건비",
+    "짐벌=장비 포함 인건비",
+    "규=만규 감독"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "희웅",
+    "pay": [
+     {
+      "name": "상민",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "재윤",
+      "amount": 40,
+      "kind": "인건비",
+      "role": "장비"
+     },
+     {
+      "name": "승훈",
+      "amount": 55,
+      "kind": "인건비",
+      "role": "짐벌"
+     }
+    ],
+    "unpaid_directors": [
+     "규"
+    ],
+    "quote": 320
+   }
+  },
+  {
+   "event_id": "_6h330d1g6sokcba26924ab9k69148b9o6d1jiba46sr44chg8p0k4d9i70",
+   "title": "다듀콘서트중계-추(카테고리)",
+   "location": "일우(TD)-상민(120).규태(120).승훈(짐벌220).재윤(짐벌165)-나연",
+   "start": "2026-11-27",
+   "end": "2026-11-30",
+   "rules": [
+    "짐벌 인건비",
+    "내부 직원",
+    "견적"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "추",
+    "td": [
+     {
+      "name": "일우",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "상민",
+      "amount": 120,
+      "kind": "인건비"
+     },
+     {
+      "name": "규태",
+      "amount": 120,
+      "kind": "인건비"
+     },
+     {
+      "name": "승훈",
+      "amount": 220,
+      "kind": "인건비",
+      "role": "짐벌"
+     },
+     {
+      "name": "재윤",
+      "amount": 165,
+      "kind": "인건비",
+      "role": "짐벌"
+     }
+    ],
+    "internal": [
+     "나연"
+    ],
+    "quote": 3000
+   }
+  },
+  {
+   "event_id": "_750j2c9i65330b9m74q36b9k8l0jeb9o84s4cba16oskcca48oqk4gpo8c",
+   "title": "오마이걸팬미팅-규(EFP)-취소예정",
+   "location": "종경(TD)-대엽(30).은지(30).유섭(30)",
+   "start": "2026-11-21",
+   "end": "2026-11-23",
+   "rules": [
+    "-취소예정 → 정산 미적용(담당자 확정 시 오버라이드)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "규",
+    "status": "취소예정",
+    "td": [
+     {
+      "name": "종경",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "대엽",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "은지",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "유섭",
+      "amount": 30,
+      "kind": "인건비"
+     }
+    ],
+    "quote": 150,
+    "in_settlement": false,
+    "note": "2026-11-21 담당자 확인: 취소 안 됨·확정. 앱은 제목 플래그 삭제 write-back 후 정산 포함"
+   }
+  },
+  {
+   "event_id": "car3klhfo5ekaud2ju3hpp3uik",
+   "title": "KO1KEYZ 1ST팬미팅중계-광",
+   "location": "쩐(TD)-은석(100).상진(100).동성민(100).은지(100).종인(100)-이서.소연(39).유리(39).VE황진호",
+   "start": "2026-11-07",
+   "end": "2026-11-09",
+   "rules": [
+    "내부 직원 자리(-뒤)의 금액 → 외주로 정산 + 확인 필요"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "td": [
+     {
+      "name": "쩐",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "은석",
+      "amount": 100,
+      "kind": "인건비"
+     },
+     {
+      "name": "상진",
+      "amount": 100,
+      "kind": "인건비"
+     },
+     {
+      "name": "동성민",
+      "amount": 100,
+      "kind": "인건비"
+     },
+     {
+      "name": "은지",
+      "amount": 100,
+      "kind": "인건비"
+     },
+     {
+      "name": "종인",
+      "amount": 100,
+      "kind": "인건비"
+     },
+     {
+      "name": "소연",
+      "amount": 39,
+      "kind": "인건비"
+     },
+     {
+      "name": "유리",
+      "amount": 39,
+      "kind": "인건비"
+     }
+    ],
+    "internal": [
+     "이서",
+     "VE황진호"
+    ],
+    "flags_include": [
+     "내부직원 자리에 금액"
+    ],
+    "quote": 1500,
+    "note": "2026-11-21 담당자 확인: 39는 30의 오타. 앱은 30으로 정정 write-back + 버전 기록"
+   }
+  },
+  {
+   "event_id": "skm9qukv571t1vpo4b88asof3o",
+   "title": "엑소 앵콜-광(배지현).대선.배",
+   "location": "형달팀.",
+   "start": "2026-11-04",
+   "end": "2026-11-09",
+   "rules": [
+    "형달팀=업체 단위(감독 정산 제외)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "pay": [],
+    "vendor": [
+     "형달팀"
+    ],
+    "missing_excludes": [
+     "외주 감독"
+    ]
+   }
+  },
+  {
+   "event_id": "_8h0j2ca36h134ba5611kcb9k8kpjcb9p7133ab9i74ok8cq460q36ca460",
+   "title": "넬 패스티벌 - 문",
+   "location": "",
+   "start": "2026-11-21",
+   "end": "2026-11-22",
+   "rules": [
+    "-문 = 음향(제외)"
+   ],
+   "expect": {
+    "category": "음향"
+   }
+  },
+  {
+   "event_id": "_70q32c9m6gpj2b9m70s3gb9k8gpj6ba270pk4ba68533aghp8cq38c1o70",
+   "title": "브콜너 고택 - 진성",
+   "location": "",
+   "start": "2026-11-21",
+   "end": "2026-11-22",
+   "rules": [
+    "-진성 = 음향(제외)"
+   ],
+   "expect": {
+    "category": "음향"
+   }
+  },
+  {
+   "event_id": "5747p2gks4qf94orv2cqs4dqil",
+   "title": "위버스-엑소",
+   "location": "",
+   "start": "2026-11-07",
+   "end": "2026-11-08",
+   "rules": [
+    "위버스 = 송출(제외)"
+   ],
+   "expect": {
+    "category": "송출"
+   }
+  },
+  {
+   "event_id": "70s3iohocphjabb174o38b9kc8q34b9p6coj4b9hcoomcp9kcgom2d9p68",
+   "title": "재민오프",
+   "location": "",
+   "start": "2026-11-11",
+   "end": "2026-11-15",
+   "rules": [
+    "오프 = 비업무(제외)"
+   ],
+   "expect": {
+    "category": "비업무"
+   }
+  },
+  {
+   "event_id": "a2ocs9bljhh0suu4bqof7o5jo8",
+   "title": "하이라이트팬미팅(마카오)-광(드메-장예나)",
+   "location": "쩐",
+   "start": "2026-11-29",
+   "end": "2026-11-30",
+   "rules": [
+    "해외 일정은 외주 감독 없어도 정상"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "overseas": true,
+    "pay": [],
+    "internal": [
+     "쩐"
+    ],
+    "missing_excludes": [
+     "외주 감독"
+    ]
+   }
+  },
+  {
+   "event_id": "_8op3ehhl74q4cba58l244b9k8533eb9p88r3ib9i8orj8e258ks48dhh6g",
+   "title": "신혜선팬미팅중계-광(팀임팩트)-예정",
+   "location": "",
+   "start": "2026-12-12",
+   "end": "2026-12-13",
+   "rules": [
+    "-예정 → 정산 미적용"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "status": "예정",
+    "in_settlement": false
+   }
+  },
+  {
+   "event_id": "nqr69sdm6oi39o7i6ip1gu4d1o",
+   "title": "최강창민콘서트-광(드메-장예나)",
+   "location": "종경(TD)-인기(90).은재(90).박성준(90)-이서(5일) 경준(5일)",
+   "start": "2026-11-05",
+   "end": "2026-11-09",
+   "rules": [
+    "괄호 안이 금액이 아님(5일) → 메모"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "td": [
+     {
+      "name": "종경",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "인기",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "은재",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "박성준",
+      "amount": 90,
+      "kind": "인건비"
+     }
+    ],
+    "internal": [
+     "이서",
+     "경준"
+    ]
+   }
+  },
+  {
+   "event_id": "lcc81vm94viatqi6rnaaoafjg0",
+   "title": "롤파크 치지직컵 - 광",
+   "location": "경현(90).석훈(90).동성민(90).승훈(90).TK3대(315)",
+   "start": "2026-12-04",
+   "end": "2026-12-07",
+   "rules": [
+    "사람이 아닌 품목 → 장비비(감독 정산 제외)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "pay": [
+     {
+      "name": "경현",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "석훈",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "동성민",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "승훈",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "TK3대",
+      "amount": 315,
+      "kind": "장비비"
+     }
+    ]
+   }
+  },
+  {
+   "event_id": "mpdquvj1b8o9hu63rncvf7abb4",
+   "title": "백지영콘서트(고양)-추(팀빅토르)",
+   "location": "나연(TD)-은재(0).동성민(0)-경준",
+   "start": "2027-01-09",
+   "end": "2027-01-10",
+   "rules": [
+    "금액 0 → 확인 필요"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "추",
+    "td": [
+     {
+      "name": "나연",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "은재",
+      "amount": 0,
+      "kind": "인건비"
+     },
+     {
+      "name": "동성민",
+      "amount": 0,
+      "kind": "인건비"
+     }
+    ],
+    "internal": [
+     "경준"
+    ],
+    "flags_include": [
+     "금액 0"
+    ]
+   }
+  },
+  {
+   "event_id": "_612jah1h6h134ba66d2j8b9k8d0kcba18h34ab9m8d2jec2374o46ea28k",
+   "title": "이찬원콘서트(서울)-추(팀빅토르)",
+   "location": "대희(90).원철(90).혜지(90).경현(90).승훈(짐벌)",
+   "start": "2026-12-18",
+   "end": "2026-12-21",
+   "rules": [
+    "역할만 있고 금액 없음 → 확인 필요"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "추",
+    "pay": [
+     {
+      "name": "대희",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "원철",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "혜지",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "경현",
+      "amount": 90,
+      "kind": "인건비"
+     },
+     {
+      "name": "승훈",
+      "amount": null,
+      "kind": "인건비",
+      "role": "짐벌"
+     }
+    ],
+    "flags_include": [
+     "금액 없음"
+    ]
+   }
+  },
+  {
+   "event_id": "4uvgfc11rm45t1cdidlojk940v",
+   "title": "악뮤콘서트(강릉)-광(팀노드).효진재민",
+   "location": "희웅(TD)-지웅(40).범중(40), 종섭(40). 우신률(80)",
+   "start": "2026-11-05",
+   "end": "2026-11-08",
+   "rules": [
+    "구분자 혼용(. , 공백)"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "td": [
+     {
+      "name": "희웅",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "지웅",
+      "amount": 40,
+      "kind": "인건비"
+     },
+     {
+      "name": "범중",
+      "amount": 40,
+      "kind": "인건비"
+     },
+     {
+      "name": "종섭",
+      "amount": 40,
+      "kind": "인건비"
+     },
+     {
+      "name": "우신률",
+      "amount": 80,
+      "kind": "인건비"
+     }
+    ]
+   }
+  },
+  {
+   "event_id": "gbobhf4omoj7n42dd9hde53ees",
+   "title": "언차일드 중계 송출-명승원",
+   "location": "추(TD)-나연-홍재(30).은지(30).종인(30).박성준(30)-상훈",
+   "start": "2026-11-05",
+   "end": "2026-11-06",
+   "rules": [
+    "위치 칸 하이픈 2회(TD-내부-외주-내부)"
+   ],
+   "expect": {
+    "category": "중계",
+    "td": [
+     {
+      "name": "추",
+      "fee": null
+     }
+    ],
+    "pay": [
+     {
+      "name": "홍재",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "은지",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "종인",
+      "amount": 30,
+      "kind": "인건비"
+     },
+     {
+      "name": "박성준",
+      "amount": 30,
+      "kind": "인건비"
+     }
+    ],
+    "internal": [
+     "나연",
+     "상훈"
+    ]
+   }
+  }
+ ]
+}
