@@ -89,4 +89,3 @@ def test_live_sync_api_is_connection_required_without_fallback() -> None:
 
     assert response.status_code == 503
     assert response.json()["detail"] == "connection-required"
-
