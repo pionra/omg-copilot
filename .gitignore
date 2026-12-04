@@ -9,4 +9,12 @@ node_modules/
 __pycache__/
 .next/
 .worktrees/
-.DS_Store
+*.DS_Store
+backend/omg.db
+omg.db
+backend/.mypy_cache/
+backend/.ruff_cache/
+.pytest_cache/
+*.tsbuildinfo
+playwright-report/
+test-results/
