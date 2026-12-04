@@ -675,6 +675,51 @@
      "상훈"
     ]
    }
+  },
+  {
+   "event_id": "_8l246hi26kr4cba58go34b9k6kq3ab9o6kq3ab9i88rj2cpk7523adhp6k",
+   "title": "NCT127투어(방콕)-쩐",
+   "location": "종인(210), 의성(240)",
+   "start": "2025-02-19",
+   "end": "2025-02-25",
+   "rules": [
+    "해외 키워드 설정으로 방콕 판정"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "쩐",
+    "overseas": true
+   }
+  },
+  {
+   "event_id": "tagh27trd72u29fs36d9c2s3ho",
+   "title": "골든디스크레드카펫(일본)-광(jtbc)",
+   "location": "진성,광민,경일",
+   "start": "2025-01-03",
+   "end": "2025-01-07",
+   "rules": [
+    "해외 키워드 설정으로 일본 판정"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "광",
+    "overseas": true
+   }
+  },
+  {
+   "event_id": "_6913gdi26gq3eb9n6srjab9k750k8ba270s36ba46h13ah1j6h230h9m8c",
+   "title": "NCTwish콘서트(자카르타)-쩐(SM)",
+   "location": "준영(120)",
+   "start": "2025-05-28",
+   "end": "2025-06-01",
+   "rules": [
+    "해외 키워드 설정으로 자카르타 판정"
+   ],
+   "expect": {
+    "category": "중계",
+    "pm": "쩐",
+    "overseas": true
+   }
   }
  ],
  "compare_rules": [

@@ -2,14 +2,42 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from .contracts import ParseInput, ParseOutput
 
 _STATUS_SUFFIXES = ("취소예정", "예정", "취소")
 _NON_WORK_KEYWORDS = ("오프", "off", "휴가", "휴무", "학교", "종업식", "결혼식", "회의")
-_OVERSEAS_KEYWORDS = ("마카오", "타이페이", "타이베이", "해외")
+_OVERSEAS_KEYWORDS_PATH = Path(__file__).with_name("overseas_keywords.json")
+
+
+def load_overseas_keywords(path: Path | None = None) -> frozenset[str]:
+    """Load overseas matching terms and fail explicitly when config is unusable."""
+    config_path = path or _OVERSEAS_KEYWORDS_PATH
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"Overseas keyword configuration is missing: {config_path}"
+        ) from exc
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Overseas keyword configuration could not be loaded: {config_path}"
+        ) from exc
+    keywords = payload.get("keywords") if isinstance(payload, dict) else None
+    if (
+        not isinstance(keywords, list)
+        or not keywords
+        or any(not isinstance(keyword, str) or not keyword.strip() for keyword in keywords)
+    ):
+        raise ValueError(f"Overseas keyword configuration has invalid keywords: {config_path}")
+    return frozenset(keywords)
+
+
+_OVERSEAS_KEYWORDS = load_overseas_keywords()
 
 
 def _title(raw: dict[str, Any]) -> str:

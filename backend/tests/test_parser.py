@@ -2,7 +2,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-from app.parser import CalendarParser, normalized_to_expect
+from app.parser import CalendarParser, load_overseas_keywords, normalized_to_expect
 
 GOLDEN_PATH = Path(__file__).parents[2] / "fixtures" / "golden_cases.json"
 
@@ -97,6 +97,38 @@ def test_location_parser_handles_vendor_overseas_and_flags() -> None:
     assert "금액 0" in flagged["flags"]
     assert "금액 없음" in flagged["flags"]
     assert flagged["internal"] == ["경준"]
+
+
+def test_overseas_keywords_are_loaded_from_configuration() -> None:
+    keywords = load_overseas_keywords()
+    for keyword in (
+        "마카오", "타이페이", "타이베이", "대만", "방콕", "홍콩", "일본",
+        "자카르타", "마닐라", "싱가포르", "쿠알라", "가오슝", "카오슝",
+        "상해", "북경", "우시", "오사카", "도쿄", "유럽", "베트남",
+        "필리핀", "하노이", "해외",
+    ):
+        assert keyword in keywords
+
+
+def test_overseas_configuration_failure_is_explicit(tmp_path) -> None:
+    missing = tmp_path / "missing.json"
+    try:
+        load_overseas_keywords(missing)
+    except (FileNotFoundError, ValueError) as exc:
+        assert str(missing) in str(exc)
+    else:
+        raise AssertionError("missing overseas keyword configuration was accepted")
+
+
+def test_overseas_keywords_cover_approved_snapshot_cases_and_domestic_similar_text() -> None:
+    parser = CalendarParser()
+    for summary in (
+        "NCT127투어(방콕)-쩐",
+        "골든디스크레드카펫(일본)-광(jtbc)",
+        "NCTwish콘서트(자카르타)-쩐(SM)",
+    ):
+        assert parser.parse({"raw": {"summary": summary}})["normalized"]["overseas"] is True
+    assert parser.parse({"raw": {"summary": "서울 콘서트-광"}})["normalized"]["overseas"] is False
 
 
 def test_location_parser_preserves_raw_and_mixed_delimiters() -> None:

@@ -15,7 +15,7 @@ SNAPSHOT = {
 
 def test_golden_cases_parser_contract() -> None:
     parser = CalendarParser()
-    assert len(GOLDEN["cases"]) == 20
+    assert len(GOLDEN["cases"]) == 23
     for case in GOLDEN["cases"]:
         raw = SNAPSHOT[case["event_id"]]
         actual = normalized_to_expect(parser.parse({"raw": raw})["normalized"])
