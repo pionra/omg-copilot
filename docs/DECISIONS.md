@@ -43,3 +43,47 @@
 
 ## 기준
 - 이 저장소는 2026-11-21 기획 대화의 결정만을 기준으로 새로 만든다. 상위 폴더의 이전 작업물은 반영하지 않는다.
+
+## M0~M1 공통 결정 — 확정 (2026-11-21, 사용자 Pion 확인)
+
+### 1. 기술 스택
+- 프론트엔드: Next.js (`frontend/`)
+- 백엔드/API: FastAPI (`backend/`)
+- 업무별 에이전트 오케스트레이션: LangGraph
+- DB: 로컬 SQLite로 시작하며 SQLAlchemy로 감싸 PostgreSQL로 교체 가능하게 한다.
+- 정산 화면 인증: 서버 측 비밀번호 인증만 둔다.
+- LLM 및 음성 인식: OpenAI API(Whisper 포함)를 사용한다.
+- 외부 연동은 `SPEC.md`의 Google Calendar API·메일 규칙을 따르며 카카오톡은 보류한다.
+
+### 2. 폴더 구조
+- `docs/`: `SPEC.md`, `DECISIONS.md`
+- `frontend/`: Next.js 애플리케이션
+- `backend/`: FastAPI·LangGraph·SQLAlchemy 애플리케이션
+- `fixtures/master/`: 인물·단가·장비·업체·차량 더미 마스터
+- `fixtures/calendar_snapshot_2026-11-21.json`: 테스트 캘린더 원본
+- `fixtures/golden_cases.json`: 파서 정답 데이터
+- `tests/`: 단위·정답 데이터·정산 회귀·E2E 테스트
+- 상위 폴더의 이전 작업물은 참고하지 않는다.
+
+### 3. DB 설계 절차와 논리 영역
+- 캘린더 이벤트 원문·동기화 상태, 표준화/파싱 결과, 이벤트 버전·변경 이력, 인물·단가·장비·업체·차량 마스터, 보완 요청·발송 기록, 정산 계산 근거·마감 상태, 에이전트 처리 로그의 논리 영역을 채택한다.
+- 이벤트 버전에는 `SPEC.md` 3-1의 원문 스냅샷, 파싱 결과, 이전 버전과의 차이, 변경 출처·변경자·승인자·시각·사유를 저장한다.
+- 앱 전용 상태는 캘린더 원문과 분리한다.
+- 실제 테이블 설계는 M0 카드에서 sysra가 설계 문서로 제안하고, check가 독립 검수한다. pm이 검수 결과를 요약해 사용자 승인을 받은 뒤에만 마이그레이션을 만든다.
+
+### 4. 파서 출력 JSON
+- 입력 원문은 `raw` 영역에 보존하고, 파싱 결과는 `normalized` 영역에 저장한다.
+- `normalized`를 `fixtures/golden_cases.json`의 `expect` 형식으로 변환하는 함수를 반드시 둔다.
+- 정답 데이터 테스트는 원본 `normalized`를 직접 비교하지 않고 이 변환 함수의 결과를 `expect`와 비교한다.
+- 변환 결과의 형식은 다음 키를 따른다: `category`, `pm`, `status`, `td[{name,fee}]`, `pay[{name,amount,kind,role}]`, `internal`, `vendor`, `overseas`, `quote`, `flags`.
+- 금액 계산은 코드가 수행하고, LLM은 값 추출만 담당한다.
+
+### 5. `make check`
+- `make check`를 공통 품질 게이트로 둔다.
+- `backend`: pytest, ruff, mypy
+- `frontend`: eslint, tsc, Playwright
+- 각 도구의 세부 설정은 M0에서 확정한다.
+- M0에서는 정답 데이터 테스트와 2,000건 전체 파싱 테스트의 틀만 만들고 `skip` 처리한다.
+- M1에서 위 두 테스트의 `skip`을 해제하고 통과시킨다.
+- 웹 화면 카드에서는 브라우저 콘솔 오류 0개를 Playwright 검증에 포함한다.
+- `fixtures/golden_cases.json`의 `compare_rules`를 정답 비교 규칙으로 사용한다. `unpaid_directors`는 미지급 감독 목록, `flags_include`는 flags 포함 항목, `in_settlement`는 정산 포함 여부, `settlement_month`는 정산 월, `missing_excludes`는 누락에서 제외할 항목으로 비교한다. M1-3은 이 규칙을 임의 변경 없이 적용한다.

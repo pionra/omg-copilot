@@ -676,5 +676,19 @@
     ]
    }
   }
+ ],
+ "compare_rules": [
+  "expect에 있는 키만 검사한다. 없는 키는 검사하지 않는다(예: td가 없으면 TD 미검사).",
+  "category가 '중계'가 아니면 category만 검사한다.",
+  "status가 expect에 없으면 검사하지 않는다. 값은 '확정'·'예정'·'취소예정'·'취소' 중 하나.",
+  "pay: 순서 무관, name으로 짝지어 비교한다. 개수가 같아야 하고 각 항목의 amount·kind가 같아야 한다. role은 expect에 있을 때만 비교한다. amount null은 '금액 없음'이다.",
+  "td: 순서 무관, name과 fee를 비교한다. fee null은 'TD비 없음'이다.",
+  "internal·vendor·unpaid_directors: 순서 무관 집합 비교. internal은 위치 칸 기준 내부 직원만 뜻한다. 제목 뒤 '.이름'으로 붙은 내부 직원은 별도 필드이며 여기서 검사하지 않는다.",
+  "flags_include: 각 문자열이 파서 flags 중 하나에 부분 문자열로 들어 있으면 통과. 파서 flags 문구는 '내부직원 자리에 금액', '금액 0', '금액 없음'을 그대로 포함해야 한다.",
+  "overseas·quote: 값 일치.",
+  "in_settlement: category=='중계'이고 status가 예정·취소예정·취소가 아니면 true. 담당자 오버라이드는 반영하지 않은 원문 기준이다.",
+  "settlement_month: 일정 시작일의 YYYY-MM.",
+  "missing_excludes: 검수(누락 검사) 단계 기능이 생긴 뒤에 검사한다. 파서 단계(M1)에서는 검사하지 않는다.",
+  "note·rules: 설명용이며 검사하지 않는다."
  ]
 }
