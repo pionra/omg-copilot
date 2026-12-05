@@ -17,6 +17,25 @@ def test_shell_scripts_load_env_and_extend_path() -> None:
         assert "/opt/homebrew/bin:/usr/local/bin" in text
 
 
+def test_minimal_environment_dry_run_does_not_need_live_copy(tmp_path: Path) -> None:
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": "/usr/bin:/bin",
+        "DEPLOY_DRY_RUN": "1",
+    }
+
+    for script in sorted(DEPLOY.glob("deploy*.sh")) + [DEPLOY / "reset-demo.sh"]:
+        result = subprocess.run(
+            ["bash", str(script)],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode == 0, result.stderr
+        assert not (tmp_path / "omg-live").exists()
+
+
 def test_plists_use_live_copy_not_development_tree() -> None:
     for plist in DEPLOY.glob("*.plist"):
         text = plist.read_text()
