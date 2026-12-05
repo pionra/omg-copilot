@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.migrations import upgrade
-from app.models import AgentRun, CalendarEvent, CalendarSource, EventVersion
+from app.models import AgentRun, CalendarEvent, CalendarSource, EventChangeLink, EventVersion
 from app.writeback import CalendarWritebackService, ConfirmationQueue, InMemoryCalendarWriter
 
 
@@ -81,6 +81,12 @@ def test_only_approved_queue_item_writes_and_records_version_history(tmp_path, m
         assert version is not None
         assert version.app_edit_id == result.edit_id
         assert version.diff == {"location": {"from": "서울", "to": "상암"}}
+        link = session.scalar(
+            select(EventChangeLink).where(EventChangeLink.to_version_id == version.id)
+        )
+        assert link is not None
+        assert link.from_version_id == "version-1"
+        assert link.change_kind == "agent_proposal_approved"
         assert session.scalars(select(AgentRun)).all()[-1].agent_name == "confirmation_writeback"
 
 
@@ -106,6 +112,9 @@ def test_writeback_failure_is_retryable_and_duplicate_approval_is_idempotent(tmp
         first = service.approve(item.id, admin_password="server-secret", approved_by="demo")
         assert first.status == "write_failed"
         assert first.attempt_count == 1
+        failed_run = session.scalars(select(AgentRun)).all()[-1]
+        assert failed_run.agent_name == "confirmation_writeback"
+        assert failed_run.output_summary == {"decision": "write_failed"}
         second = service.retry(item.id, admin_password="server-secret", approved_by="demo")
         assert second.status == "written"
         again = service.retry(item.id, admin_password="server-secret", approved_by="demo")

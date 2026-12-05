@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .db import SessionLocal, database_is_reachable, engine
+from .external_limits import calendar_write_limiter
 from .graph import build_graph
 from .mail import (
     RecipientCandidate,
@@ -332,11 +333,17 @@ def confirmation_queue() -> dict[str, object]:
 
 @app.post("/confirmation-queue", status_code=201)
 def create_confirmation_queue(payload: ConfirmationQueueRequest) -> dict[str, object]:
+    from sqlalchemy import select
+
     with SessionLocal.begin() as session:
-        if (
-            session.get(CalendarEvent, payload.event_id) is None
-            or session.get(EventVersion, payload.version_id) is None
-        ):
+        event = session.get(CalendarEvent, payload.event_id)
+        version = session.scalar(
+            select(EventVersion).where(
+                EventVersion.id == payload.version_id,
+                EventVersion.calendar_event_id == payload.event_id,
+            )
+        )
+        if event is None or version is None:
             raise HTTPException(status_code=404, detail="write-back source not found")
         item = ConfirmationQueue(session).enqueue(
             payload.event_id, payload.version_id, payload.changes, reason=payload.reason
@@ -370,8 +377,12 @@ def approve_confirmation_queue(
         else:
             writer = GoogleCalendarWriter(GoogleCalendarSource().service, CALENDAR_ID)
         try:
-            result = CalendarWritebackService(session, writer).approve(
-                queue_id, admin_password=payload.admin_password, approved_by=payload.approved_by
+            result = CalendarWritebackService(
+                session, writer, limiter=calendar_write_limiter()
+            ).approve(
+                queue_id,
+                admin_password=payload.admin_password,
+                approved_by=payload.approved_by,
             )
         except PermissionError as exc:
             raise HTTPException(
@@ -379,6 +390,8 @@ def approve_confirmation_queue(
             ) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {
             "status": result.status,
             "queue_id": result.queue_id,

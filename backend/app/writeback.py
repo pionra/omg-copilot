@@ -14,7 +14,13 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
+from .models import (
+    AgentRun,
+    CalendarEvent,
+    ConfirmationQueueItem,
+    EventChangeLink,
+    EventVersion,
+)
 
 
 class CalendarWriter(Protocol):
@@ -130,9 +136,10 @@ def _diff(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -> dic
 
 
 class CalendarWritebackService:
-    def __init__(self, session: Session, writer: CalendarWriter) -> None:
+    def __init__(self, session: Session, writer: CalendarWriter, *, limiter: Any = None) -> None:
         self.session = session
         self.writer = writer
+        self.limiter = limiter
 
     def approve(self, queue_id: str, *, admin_password: str, approved_by: str) -> WritebackResult:
         if not _admin_password_matches(admin_password):
@@ -142,6 +149,8 @@ class CalendarWritebackService:
             raise KeyError("confirmation queue item not found")
         if item.status == "written":
             return self._result(item)
+        if item.status not in {"pending", "write_failed"}:
+            raise ValueError("confirmation queue item is not approvable")
         return self._write(item, approved_by)
 
     def retry(self, queue_id: str, *, admin_password: str, approved_by: str) -> WritebackResult:
@@ -163,11 +172,13 @@ class CalendarWritebackService:
         changes = deepcopy(item.proposed_changes)
         changes["extendedProperties"] = properties
         try:
+            if self.limiter is not None and not self.limiter.allow():
+                raise CalendarWriteError("calendar write budget exhausted")
             updated = self.writer.update(event.google_event_id, changes, event.google_etag)
         except Exception as exc:
             item.status = "write_failed"
             item.error_message = str(exc)[:2000]
-            self._run_graph(item, {"id": item.calendar_event_id}, None)
+            self._run_graph(item, {"id": item.calendar_event_id}, None, outcome="write_failed")
             self.session.commit()
             return self._result(item)
         after = deepcopy(before)
@@ -189,6 +200,15 @@ class CalendarWritebackService:
             is_current=True,
         )
         self.session.add(version)
+        self.session.flush()
+        self.session.add(
+            EventChangeLink(
+                calendar_event_id=event.id,
+                from_version_id=source.id,
+                to_version_id=version.id,
+                change_kind="agent_proposal_approved",
+            )
+        )
         event.google_etag = str(updated.get("etag", event.google_etag))
         event.raw_title = str(after.get("summary", event.raw_title or ""))
         event.raw_location = str(after.get("location", event.raw_location or ""))
@@ -200,7 +220,10 @@ class CalendarWritebackService:
         item.edit_id = edit_id
         item.error_message = None
         self._run_graph(
-            item, {"id": item.calendar_event_id, "extendedProperties": properties}, version.id
+            item,
+            {"id": item.calendar_event_id, "extendedProperties": properties},
+            version.id,
+            outcome="written",
         )
         self.session.commit()
         return WritebackResult(
@@ -230,7 +253,12 @@ class CalendarWritebackService:
         )
 
     def _run_graph(
-        self, item: ConfirmationQueueItem, event: dict[str, Any], version_id: str | None
+        self,
+        item: ConfirmationQueueItem,
+        event: dict[str, Any],
+        version_id: str | None,
+        *,
+        outcome: str,
     ) -> None:
         from .graph import build_graph
 
@@ -243,6 +271,7 @@ class CalendarWritebackService:
                 "confirmation_request": True,
                 "queue_id": item.id,
                 "event_version_id": version_id,
+                "confirmation_outcome": outcome,
             }
         )
 

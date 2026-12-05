@@ -33,6 +33,7 @@ class GraphState(TypedDict, total=False):
     settlement_items: list[dict[str, Any]]
     settlement_result: dict[str, Any]
     confirmation_request: bool
+    confirmation_outcome: str
 
 
 def _event_id(state: GraphState) -> str:
@@ -171,7 +172,7 @@ def _confirmation_writeback(state: GraphState) -> GraphState:
         state,
         "confirmation_writeback",
         {"event_id": _event_id(state), "queue_id": state.get("queue_id", "")},
-        {"decision": "approved_writeback"},
+        {"decision": state.get("confirmation_outcome", "processed")},
         cast(str | None, state.get("event_version_id")),
     )
     return {**state, "nodes": [*state.get("nodes", []), "confirmation_writeback"]}
