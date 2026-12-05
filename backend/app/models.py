@@ -29,6 +29,29 @@ class Base(DeclarativeBase):
     pass
 
 
+def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstraint:
+    quoted = ", ".join(f"'{value}'" for value in values)
+    return CheckConstraint(f"{column} IN ({quoted})", name=name)
+
+
+CHANGE_SOURCES = (
+    "calendar_sync", "pm_calendar_edit", "app_correction", "input_assistant",
+    "agent_proposal_approved", "rollback",
+)
+PERSON_TYPES = ("pm", "td", "freelancer", "internal", "vendor_contact", "director")
+VENDOR_KINDS = ("primary", "emergency")
+REQUEST_STAGES = ("intake", "td_assignment", "operations", "technical", "change_management")
+REQUEST_STATUSES = ("open", "sent", "responded", "approved", "dismissed")
+SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
+LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
+AGENT_NAMES = (
+    "orchestrator", "collector_parser", "review_supplement", "change_notification",
+    "equipment_vehicle", "director_assignment", "settlement", "input_assistant",
+)
+PARSE_STATUSES = ("pending", "success", "failed")
+DELIVERY_STATUSES = ("pending", "sent", "failed")
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -94,6 +117,7 @@ class EventVersion(TimestampMixin, Base):
     __tablename__ = "event_versions"
     __table_args__ = (
         UniqueConstraint("calendar_event_id", "version_number"),
+        enum_check("change_source", CHANGE_SOURCES, "ck_event_versions_change_source"),
         Index("ix_event_versions_current", "calendar_event_id", "is_current"),
         Index("ix_event_versions_changed_at", "changed_at"),
         Index("ix_event_versions_change_source", "change_source"),
@@ -120,6 +144,7 @@ class EventVersion(TimestampMixin, Base):
 class EventParse(TimestampMixin, Base):
     __tablename__ = "event_parses"
     __table_args__ = (
+        enum_check("parse_status", PARSE_STATUSES, "ck_event_parses_parse_status"),
         Index("ix_event_parses_event_created", "calendar_event_id", "created_at"),
         Index("ix_event_parses_status", "parse_status"),
     )
@@ -148,6 +173,7 @@ class EventChangeLink(TimestampMixin, Base):
 
 class Person(TimestampMixin, UpdatedTimestampMixin, Base):
     __tablename__ = "people"
+    __table_args__ = (enum_check("person_type", PERSON_TYPES, "ck_people_person_type"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     display_name: Mapped[str] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(320), nullable=True, index=True)
@@ -197,7 +223,10 @@ class EquipmentAlias(TimestampMixin, Base):
 
 class EquipmentVendor(TimestampMixin, UpdatedTimestampMixin, Base):
     __tablename__ = "equipment_vendors"
-    __table_args__ = (Index("ix_equipment_vendors_kind_priority", "vendor_kind", "priority"),)
+    __table_args__ = (
+        enum_check("vendor_kind", VENDOR_KINDS, "ck_equipment_vendors_vendor_kind"),
+        Index("ix_equipment_vendors_kind_priority", "vendor_kind", "priority"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(255))
     vendor_kind: Mapped[str] = mapped_column(String(30))
@@ -219,6 +248,8 @@ class Vehicle(TimestampMixin, UpdatedTimestampMixin, Base):
 class SupplementRequest(TimestampMixin, UpdatedTimestampMixin, Base):
     __tablename__ = "supplement_requests"
     __table_args__ = (
+        enum_check("stage", REQUEST_STAGES, "ck_supplement_requests_stage"),
+        enum_check("status", REQUEST_STATUSES, "ck_supplement_requests_status"),
         Index("ix_supplement_requests_event_stage_status", "calendar_event_id", "stage", "status"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -240,6 +271,10 @@ class SupplementRequest(TimestampMixin, UpdatedTimestampMixin, Base):
 class NotificationDelivery(TimestampMixin, Base):
     __tablename__ = "notification_deliveries"
     __table_args__ = (
+        enum_check("channel", ("email",), "ck_notification_deliveries_channel"),
+        enum_check(
+            "delivery_status", DELIVERY_STATUSES, "ck_notification_deliveries_delivery_status"
+        ),
         Index("ix_notification_deliveries_recipient_sent", "recipient_email", "sent_at"),
         Index("ix_notification_deliveries_status", "delivery_status"),
     )
@@ -262,6 +297,7 @@ class NotificationDelivery(TimestampMixin, Base):
 
 class SettlementPeriod(TimestampMixin, UpdatedTimestampMixin, Base):
     __tablename__ = "settlement_periods"
+    __table_args__ = (enum_check("status", SETTLEMENT_STATUSES, "ck_settlement_periods_status"),)
     period_month: Mapped[str] = mapped_column(String(7), unique=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     status: Mapped[str] = mapped_column(String(30))
@@ -276,6 +312,7 @@ class SettlementPeriod(TimestampMixin, UpdatedTimestampMixin, Base):
 class SettlementLine(TimestampMixin, Base):
     __tablename__ = "settlement_lines"
     __table_args__ = (
+        enum_check("line_kind", LINE_KINDS, "ck_settlement_lines_line_kind"),
         CheckConstraint(
             "(person_id IS NOT NULL AND vendor_id IS NULL) "
             "OR (person_id IS NULL AND vendor_id IS NOT NULL)",
@@ -316,6 +353,7 @@ class SettlementAdjustment(TimestampMixin, Base):
 class AgentRun(TimestampMixin, Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
+        enum_check("agent_name", AGENT_NAMES, "ck_agent_runs_agent_name"),
         Index("ix_agent_runs_correlation", "correlation_id"),
         Index("ix_agent_runs_event_created", "calendar_event_id", "created_at"),
         Index("ix_agent_runs_name_status", "agent_name", "status"),
