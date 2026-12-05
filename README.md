@@ -17,6 +17,8 @@ cd frontend && npm ci && cd ..
 make check
 ```
 
+`frontend/next.config.js`는 `cd frontend`로 실행해도 저장소 루트 `.env`의 `API_BASE_URL`을 읽습니다. 값이 비어 있으면 주소를 추측하지 않고 시작을 중단합니다.
+
 개발 실행:
 
 ```sh
