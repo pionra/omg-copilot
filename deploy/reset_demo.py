@@ -136,18 +136,19 @@ def main() -> None:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     if not isinstance(snapshot, list) or not all(isinstance(item, dict) for item in snapshot):
         raise SystemExit("calendar snapshot must be a JSON array of event objects")
-    if not ICS_ARCHIVE.is_file():
-        raise SystemExit(f"missing archived ICS source: {ICS_ARCHIVE}")
     calendar_id = settings().calendar_id or "fixture-calendar"
     restored = ROOT / "fixtures/calendar_snapshot_restored.json"
     shutil.copyfile(SNAPSHOT, restored)
     imported = restore_snapshot_to_database(snapshot, calendar_id)
-    ics_events = parse_ics(ICS_ARCHIVE)
-    if args.restore_test_calendar:
-        written = restore_test_calendar(ics_events, calendar_id)
-        print(f"restored {written} ICS events to test calendar")
+    if not ICS_ARCHIVE.is_file():
+        print(f"ICS archive not found; skipped calendar restore: {ICS_ARCHIVE}")
     else:
-        print(f"validated {len(ics_events)} archived ICS events (calendar write not requested)")
+        ics_events = parse_ics(ICS_ARCHIVE)
+        if args.restore_test_calendar:
+            written = restore_test_calendar(ics_events, calendar_id)
+            print(f"restored {written} ICS events to test calendar")
+        else:
+            print(f"validated {len(ics_events)} archived ICS events (calendar write not requested)")
     print(f"imported {imported} fixture events into SQLite at {database_path()}")
     print(f"copied snapshot to {restored}")
 

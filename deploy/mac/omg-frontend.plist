@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>work.omg.frontend</string>
-<key>ProgramArguments</key><array><string>/Users/pion/kmu-agent/last_test/git/deploy/mac/deploy-frontend.sh</string></array>
-<key>WorkingDirectory</key><string>/Users/pion/kmu-agent/last_test/git/frontend</string>
+<key>ProgramArguments</key><array><string>/Users/pion/omg-live/deploy/mac/deploy-frontend.sh</string></array>
+<key>WorkingDirectory</key><string>/Users/pion/omg-live/frontend</string>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>StandardOutPath</key><string>/Users/pion/Library/Logs/omg-frontend.log</string>

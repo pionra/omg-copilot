@@ -34,12 +34,58 @@ Google 키가 없으면 기본 동기화 요청은 `fixture` 모드로 동작합
 
 비밀번호, 주소, DB 경로, 캘린더 ID, 메일 수신 허용 목록, 폴링 간격은 모두 환경 변수로만 설정합니다. `.env.example`에는 변수명만 있고 값은 없습니다. `ADMIN_PASSWORD`는 화면에 표시하지 않습니다. 메일 발송과 캘린더 쓰기는 시간당 제한을 적용합니다.
 
-## 배포 준비
+## 공개용 배포 (별도 live 복사본)
 
-- `frontend/next.config.js`가 `/api/*`를 `.env`의 `API_BASE_URL` 백엔드로 rewrite합니다.
-- `next build`와 `next start`는 127.0.0.1:3000, uvicorn은 127.0.0.1:8000에 바인딩합니다.
-- `deploy/mac/omg-backend.plist`, `omg-frontend.plist`, `omg-reset-demo.plist`는 각각 백엔드·프론트·매일 04:00 초기화용 초안입니다. 경로와 환경 변수는 운영자가 검토한 뒤 launchd에 등록합니다.
-- `deploy/reset_demo.py`는 보관 ICS를 파싱하고 snapshot 전체를 SQLite `calendar_events`에 import합니다. `--restore-test-calendar`를 붙이면 OAuth로 설정된 테스트 캘린더에 ICS VEVENT를 쓰며, 쓰기 제한을 적용합니다. 승인된 ICS 원본은 공개 전 운영자가 `fixtures/calendar_archive/test-calendar.ics`에 배치합니다.
+공개 실행은 개발 폴더가 아니라 기본 경로 `~/omg-live`에서만 합니다. 아래 순서를 그대로 실행하십시오. 실제 캘린더 쓰기·메일 발송은 이 문서에서 실행하지 않습니다.
+
+### 1. 복사본 생성 및 환경 파일 준비
+
+저장소 루트에서 실행합니다. `update-live.sh`는 master를 `OMG_ROOT`에 clone(이미 있으면 master를 fast-forward 갱신)하고, 첫 실행 때만 루트 `.env`를 live 복사본으로 복사합니다.
+
+```sh
+cp .env.example .env
+# .env에 공개용 값과 비밀값을 직접 입력합니다. 비밀값은 커밋하지 않습니다.
+OMG_ROOT="$HOME/omg-live" deploy/mac/update-live.sh
+```
+
+### 2. 빌드
+
+`update-live.sh`가 live 복사본의 `frontend`에서 `npm ci`와 `npm run build`까지 수행합니다. 다시 빌드할 때도 개발 폴더에서 같은 명령을 실행합니다.
+
+```sh
+OMG_ROOT="$HOME/omg-live" deploy/mac/update-live.sh
+```
+
+### 3. launchd 등록
+
+기본 경로를 사용하지 않는 경우 세 plist의 `/Users/pion/omg-live`를 실제 `OMG_ROOT`로 바꾼 뒤 등록합니다. plist는 백엔드·프론트·매일 04:00 reset-demo를 가리킵니다.
+
+```sh
+mkdir -p "$HOME/Library/LaunchAgents"
+cp "$HOME/omg-live/deploy/mac/"omg-{backend,frontend,reset-demo}.plist "$HOME/Library/LaunchAgents/"
+for plist in "$HOME/Library/LaunchAgents/"omg-{backend,frontend,reset-demo}.plist; do
+  plutil -lint "$plist"
+  launchctl bootstrap "gui/$(id -u)" "$plist"
+done
+```
+
+### 4. cloudflared 연결
+
+Cloudflare 대시보드에서 준비한 터널 이름을 사용합니다. 이 카드는 대시보드 설정이나 실제 공개 연결을 수행하지 않습니다.
+
+```sh
+cloudflared tunnel run <터널이름>
+```
+
+### 5. 접속 확인
+
+```sh
+curl -I https://omg.pionra.work
+```
+
+`frontend/next.config.js`가 `/api/*`를 `.env`의 `API_BASE_URL` 백엔드로 rewrite합니다. `next start`는 127.0.0.1:3000, uvicorn은 127.0.0.1:8000에 바인딩합니다.
+
+`deploy/reset_demo.py`는 ICS 원본이 있으면 이를 파싱하고 snapshot 전체를 SQLite `calendar_events`에 import합니다. `fixtures/calendar_archive/test-calendar.ics`가 없으면 캘린더 복원만 건너뛰고 DB 초기화는 성공합니다. `--restore-test-calendar`를 붙여도 원본이 없으면 외부 쓰기를 하지 않습니다.
 
 ## 테스트 및 품질
 
