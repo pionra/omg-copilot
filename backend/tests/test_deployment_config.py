@@ -3,6 +3,7 @@ from pathlib import Path
 from app.config import settings
 from app.external_limits import calendar_write_limiter
 from app.mail import RateLimiter
+from app.main import _cors_origins_from_environment
 from app.sync import CalendarWriteService
 
 
@@ -65,3 +66,18 @@ def test_env_example_has_names_without_values():
         for line in content.splitlines()
         if "=" in line and not line.startswith("#")
     )
+
+
+def test_cors_origins_are_disabled_without_explicit_environment(monkeypatch):
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS", raising=False)
+    monkeypatch.delenv("FRONTEND_URL", raising=False)
+    assert _cors_origins_from_environment() == []
+
+
+def test_cors_origins_accept_only_explicit_environment(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOW_ORIGINS", "https://app.example.test, https://admin.example.test")
+    monkeypatch.delenv("FRONTEND_URL", raising=False)
+    assert _cors_origins_from_environment() == [
+        "https://app.example.test",
+        "https://admin.example.test",
+    ]

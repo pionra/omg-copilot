@@ -120,7 +120,7 @@ def test_board_read_api_rejects_unknown_filter() -> None:
     assert response.status_code == 422
 
 
-def test_board_read_api_filters_by_status_and_allows_frontend_origin() -> None:
+def test_board_read_api_filters_by_status() -> None:
     client = TestClient(app)
     client.post("/sync", json={"mode": "fixture"})
     all_events = client.get("/board/events").json()["events"]
@@ -132,15 +132,6 @@ def test_board_read_api_filters_by_status_and_allows_frontend_origin() -> None:
     assert response.json()["filter_status"] == status
     assert response.json()["count"] > 0
     assert all(event["status"] == status for event in response.json()["events"])
-
-    cors = client.get(
-        "/board/events",
-        headers={"Origin": "http://127.0.0.1:3000"},
-    )
-    assert cors.status_code == 200
-    assert cors.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
-    assert cors.headers["access-control-allow-credentials"] == "true"
-
 
 def test_live_sync_api_is_connection_required_without_fallback(
     monkeypatch: pytest.MonkeyPatch,
