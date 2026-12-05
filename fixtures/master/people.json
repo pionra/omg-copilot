@@ -1,0 +1,10 @@
+[
+  {"name": "광", "alias": "광", "role": ["PM"], "email": "gwang@example.test"},
+  {"name": "추", "alias": "추", "role": ["PM", "TD"], "email": "chu@example.test"},
+  {"name": "규", "alias": "규", "role": ["PM", "TD", "감독"], "email": "gyu@example.test"},
+  {"name": "쩐", "alias": "쩐", "role": ["PM", "TD"], "email": "jjeon@example.test"},
+  {"name": "종경", "alias": "종경", "role": ["PM", "TD"], "email": "jonggyeong@example.test"},
+  {"name": "선겸", "alias": "선겸", "role": ["외주", "TD"], "email": "seongyeom@example.test"},
+  {"name": "상진", "alias": "상진", "role": ["내부"], "email": "sangjin@example.test"},
+  {"name": "형달", "alias": "형달", "role": ["업체"], "email": "hyeongdal@example.test"}
+]

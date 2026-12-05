@@ -5,6 +5,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .db import database_is_reachable
@@ -34,6 +35,7 @@ app.add_middleware(
 )
 
 _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
+_PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
 
 
@@ -140,3 +142,48 @@ def read_board_events(
         "filter_status": status,
         "events": events,
     }
+
+
+@app.get("/board/events/{event_id}", response_model=None)
+def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
+    """Return one immutable raw event plus its parser projection."""
+    try:
+        snapshot = _sync_store.load()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
+    raw = next((event for event in snapshot.events if event.get("id") == event_id), None)
+    if raw is None:
+        return _event_not_found(event_id)
+    parsed = CalendarParser().parse({"raw": raw})
+    normalized = parsed["normalized"]
+    return {
+        "source": {
+            "event_id": event_id,
+            "title": raw.get("summary", ""),
+            "date": raw.get("start", {}),
+            "location": raw.get("location", ""),
+            "description": raw.get("description", ""),
+        },
+        "raw": parsed["raw"],
+        "normalized": normalized,
+        "summary": {
+            "status": normalized.get("status"),
+            "category": normalized.get("category"),
+            "missing": normalized.get("missing", []),
+            "flags": normalized.get("flags", []),
+        },
+    }
+
+
+def _event_not_found(event_id: str) -> JSONResponse:
+    content = {"detail": "event not found", "event_id": event_id}
+    return JSONResponse(status_code=404, content=content)
+
+
+@app.get("/master/people")
+def read_people_master() -> dict[str, object]:
+    """Read the synthetic fixture until the approved DB migration exists."""
+    import json
+
+    people = json.loads(_PEOPLE_PATH.read_text(encoding="utf-8"))
+    return {"status": "success", "source": "fixture", "people": people}

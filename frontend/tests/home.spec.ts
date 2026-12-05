@@ -1,15 +1,20 @@
 import { expect, test } from "@playwright/test";
 
 const events = [{ event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02", category: "중계", status: "확정", source: { event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02" }, summary: { pm: "추" } }];
+const detail = { source: { event_id: "fixture-1", title: "대표 중계-추", date: { date: "2025-01-02" }, location: "서울", description: "원문 설명" }, raw: { id: "fixture-1", summary: "대표 중계-추", location: "서울" }, normalized: { category: "중계", status: "확정", pm: "추", missing: [], flags: [] }, summary: { status: "확정", category: "중계", missing: [], flags: [] } };
 
-test("schedule board renders, switches view, filters and has no console errors", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-  await page.route("**/board/events**", route => {
+function boardRoute(page: import("@playwright/test").Page) {
+  return page.route("**/board/events**", route => {
     const url = new URL(route.request().url());
     const empty = url.searchParams.get("category") === "음향" || url.searchParams.get("status") === "예정";
     return route.fulfill({ json: empty ? { status: "success", count: 0, total_count: events.length, events: [] } : { status: "success", count: events.length, total_count: events.length, events } });
   });
+}
+
+test("schedule board renders, switches view, filters and has no console errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await boardRoute(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "일정 보드" })).toBeVisible();
   await expect(page.locator("h2", { hasText: "대표 중계-추" })).toBeVisible();
@@ -21,4 +26,19 @@ test("schedule board renders, switches view, filters and has no console errors",
   await expect(page.getByRole("status")).toContainText("선택한 조건");
   await expect(page.getByText("보완 요청 · 예정")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("opens detail, returns to board, and shows typed not-found guidance", async ({ page }) => {
+  await boardRoute(page);
+  await page.route("**/board/events/fixture-1", route => route.fulfill({ json: detail }));
+  await page.route("**/board/events/missing", route => route.fulfill({ status: 404, json: { detail: "event not found", event_id: "missing" } }));
+  await page.goto("/");
+  await page.locator(".event-card").click();
+  await expect(page.getByRole("heading", { name: "대표 중계-추" })).toBeVisible();
+  await expect(page.getByText("normalized", { exact: true })).toBeVisible();
+  await expect(page.getByText("원문 설명", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /일정 보드로 돌아가기/ }).click();
+  await expect(page.getByRole("heading", { name: "일정 보드" })).toBeVisible();
+  await page.evaluate(() => { window.history.pushState({}, "", "/events/missing"); window.dispatchEvent(new PopStateEvent("popstate")); });
+  await expect(page.locator(".notice[role=alert]")).toContainText("이벤트를 찾을 수 없습니다: missing");
 });
