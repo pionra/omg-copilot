@@ -48,6 +48,8 @@ def test_langgraph_runs_parse_review_and_supplement_nodes_and_logs(tmp_path: Pat
     assert [log.agent_name for log in logs[:3]] == [
         "orchestrator", "collector_parser", "review_supplement"
     ]
+    assert logs[-1].agent_name == "supplement_request"
+    assert all(log.calendar_event_id == "runtime-event-1" for log in logs)
     assert all(log.input_summary["event_id"] == "runtime-event-1" for log in logs)
     assert len(mail.calls) == 1
 

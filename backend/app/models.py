@@ -45,7 +45,8 @@ REQUEST_STATUSES = ("open", "sent", "responded", "approved", "dismissed")
 SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
 LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
 AGENT_NAMES = (
-    "orchestrator", "collector_parser", "review_supplement", "change_notification",
+    "orchestrator", "collector_parser", "review_supplement", "supplement_request",
+    "change_notification",
     "equipment_vehicle", "director_assignment", "settlement", "input_assistant",
 )
 PARSE_STATUSES = ("pending", "success", "failed")

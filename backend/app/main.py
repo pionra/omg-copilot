@@ -1,5 +1,7 @@
 """FastAPI application boundary."""
+import asyncio
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -10,6 +12,11 @@ from pydantic import BaseModel
 
 from .db import SessionLocal, database_is_reachable, engine
 from .graph import build_graph
+from .mail import (
+    RecipientCandidate,
+    SupplementMailService,
+    allowlist_from_environment,
+)
 from .migrations import upgrade
 from .parser import CalendarParser
 from .sync import (
@@ -18,10 +25,76 @@ from .sync import (
     FixtureCalendarSource,
     GoogleCalendarSource,
     MemorySyncStore,
+    SyncPoller,
     SyncService,
 )
 
-app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0")
+
+class _UnavailableMailAdapter:
+    """Fail closed until the approved Gmail adapter is configured."""
+
+    def send(self, recipient: str, subject: str, body: str) -> str:
+        raise RuntimeError("gmail adapter is not configured")
+
+
+def _mail_service() -> SupplementMailService:
+    return SupplementMailService(_UnavailableMailAdapter(), allowlist_from_environment())
+
+
+def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
+    candidates: list[RecipientCandidate] = []
+    creator = event.get("creator")
+    if isinstance(creator, dict) and isinstance(creator.get("email"), str):
+        candidates.append(RecipientCandidate("creator", creator["email"]))
+    attendees = event.get("attendees")
+    if isinstance(attendees, list):
+        for attendee in attendees:
+            if isinstance(attendee, dict) and isinstance(attendee.get("email"), str):
+                candidates.append(RecipientCandidate("attendee", attendee["email"]))
+    return candidates
+
+
+_runtime_mail_service = _mail_service()
+_poll_task: asyncio.Task[None] | None = None
+
+
+async def _poll_loop(poller: SyncPoller) -> None:
+    while True:
+        await asyncio.sleep(poller.interval_seconds())
+        try:
+            poller.poll()
+        except Exception:
+            # A transient read/auth error must not kill the application loop.
+            continue
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _poll_task
+    enabled = os.getenv("SYNC_POLL_ENABLED", "true").lower() not in {"0", "false", "no"}
+    if enabled:
+        mode = os.getenv("SYNC_POLL_MODE", "fixture")
+        source = (
+            FixtureCalendarSource(_FIXTURE_PATH)
+            if mode == "fixture"
+            else GoogleCalendarSource()
+        )
+        poller = SyncPoller(
+            SyncService(source, _sync_store, mode=mode),
+            _process_changed_event,
+            enabled=True,
+        )
+        _poll_task = asyncio.create_task(_poll_loop(poller))
+    try:
+        yield
+    finally:
+        if _poll_task is not None:
+            _poll_task.cancel()
+            await asyncio.gather(_poll_task, return_exceptions=True)
+            _poll_task = None
+
+
+app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0", lifespan=lifespan)
 
 _cors_origins = [
     origin.strip()
@@ -46,7 +119,13 @@ _runtime_graph = build_graph()
 def _process_changed_event(event: dict[str, object]) -> None:
     """Dispatch one sync change without changing the sync adapter itself."""
     with SessionLocal() as session:
-        _runtime_graph.invoke({"event": event, "session": session, "trigger_type": "calendar_sync"})
+        _runtime_graph.invoke({
+            "event": event,
+            "session": session,
+            "trigger_type": "calendar_sync",
+            "mail_service": _runtime_mail_service,
+            "mail_candidates": _mail_candidates(event),
+        })
         session.commit()
 
 

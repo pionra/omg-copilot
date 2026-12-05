@@ -42,7 +42,7 @@ def _log(
     session.add(AgentRun(
         agent_name=name,
         trigger_type=state.get("trigger_type", "calendar_sync"),
-        calendar_event_id=None,
+        calendar_event_id=_event_id(state),
         status="success",
         started_at=now,
         finished_at=now,
@@ -100,9 +100,12 @@ def _send_supplement(state: GraphState) -> GraphState:
             calendar_event_id=_event_id(state),
         )
         outcome = str(result.outcome)
-    _log(state, "review_supplement", {"event_id": _event_id(state), "missing": review["missing"]}, {
-        "decision": "sent" if outcome == "sent" else outcome,
-    })
+    _log(
+        state,
+        "supplement_request",
+        {"event_id": _event_id(state), "missing": review["missing"]},
+        {"decision": "sent" if outcome == "sent" else outcome},
+    )
     return {
         **state,
         "nodes": [*state.get("nodes", []), "supplement_request"],
