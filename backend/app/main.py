@@ -83,8 +83,13 @@ async def lifespan(_app: FastAPI):
         source = (
             FixtureCalendarSource(_FIXTURE_PATH) if mode == "fixture" else GoogleCalendarSource()
         )
+        sync_service = SyncService(source, _sync_store, mode=mode)
+        # Fixture mode must be immediately useful after a clean clone.  Do not
+        # trigger OAuth on startup for live mode; that remains an explicit sync.
+        if mode == "fixture" and not _sync_store.has_snapshot():
+            sync_service.sync(CALENDAR_ID)
         poller = SyncPoller(
-            SyncService(source, _sync_store, mode=mode),
+            sync_service,
             _process_changed_event,
             enabled=True,
         )

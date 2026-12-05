@@ -88,6 +88,18 @@ def test_fixture_sync_api_returns_read_only_sync_result() -> None:
     assert len(snapshot.json()["parser_inputs"]) == 2000
 
 
+def test_fixture_demo_populates_snapshot_during_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main_module, "_sync_store", MemorySyncStore())
+
+    with TestClient(app) as client:
+        response = client.get("/board/events")
+
+    assert response.status_code == 200
+    assert response.json()["total_count"] == 2000
+
+
 def test_board_read_api_projects_fixture_and_filters_by_category() -> None:
     client = TestClient(app)
     client.post("/sync", json={"mode": "fixture"})
