@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .db import database_is_reachable
+from .parser import CalendarParser
 from .sync import (
     CALENDAR_ID,
     ConnectionRequiredError,
@@ -78,4 +79,49 @@ def read_sync_snapshot() -> dict[str, object]:
         "events": snapshot.events,
         "parser_inputs": snapshot.parser_inputs,
         "limitations": snapshot.limitations,
+    }
+
+
+@app.get("/board/events")
+def read_board_events(
+    category: Literal["all", "중계", "음향", "송출"] = "all",
+    status: Literal["all", "확정", "예정", "취소예정", "취소", "초안"] = "all",
+) -> dict[str, object]:
+    """Project the temporary sync snapshot into a read-only board contract."""
+    try:
+        snapshot = _sync_store.load()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
+    parser = CalendarParser()
+    events: list[dict[str, object]] = []
+    for raw in snapshot.events:
+        normalized = parser.parse({"raw": raw})["normalized"]
+        if category != "all" and normalized["category"] != category:
+            continue
+        if status != "all" and normalized["status"] != status:
+            continue
+        start = raw.get("start", {})
+        date = start.get("date", start.get("dateTime", "")) if isinstance(start, dict) else start
+        events.append({
+            "event_id": raw["id"],
+            "title": raw.get("summary", "(제목 없음)"),
+            "date": date[:10] if isinstance(date, str) else "",
+            "category": normalized["category"],
+            "status": normalized["status"],
+            "summary": {
+                "pm": normalized.get("pm"),
+                "td": normalized.get("td", []),
+                "pay": normalized.get("pay", []),
+                "flags": normalized.get("flags", []),
+            },
+            "source": {"event_id": raw["id"], "title": raw.get("summary", ""), "date": date},
+        })
+    events.sort(key=lambda event: (str(event["date"]), str(event["event_id"])))
+    return {
+        "status": "success",
+        "count": len(events),
+        "total_count": snapshot.count,
+        "category": category,
+        "filter_status": status,
+        "events": events,
     }

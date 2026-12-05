@@ -88,6 +88,26 @@ def test_fixture_sync_api_returns_read_only_sync_result() -> None:
     assert len(snapshot.json()["parser_inputs"]) == 2000
 
 
+def test_board_read_api_projects_fixture_and_filters_by_category() -> None:
+    client = TestClient(app)
+    client.post("/sync", json={"mode": "fixture"})
+    response = client.get("/board/events", params={"category": "음향"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["count"] > 0
+    assert body["count"] < body["total_count"]
+    assert all(event["category"] == "음향" for event in body["events"])
+    first = body["events"][0]
+    assert {"event_id", "title", "date", "source"}.issubset(first)
+    assert first["source"]["event_id"] == first["event_id"]
+
+
+def test_board_read_api_rejects_unknown_filter() -> None:
+    response = TestClient(app).get("/board/events", params={"category": "unknown"})
+    assert response.status_code == 422
+
+
 def test_live_sync_api_is_connection_required_without_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
