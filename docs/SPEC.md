@@ -186,7 +186,7 @@
 ## 11. 기술 스택 (2026-11-21 확정, DECISIONS.md)
 - 프론트: Next.js (`frontend/`)
 - 백엔드·에이전트: FastAPI + LangGraph (`backend/`)
-- DB: 로컬 SQLite로 시작, SQLAlchemy로 감싸 PostgreSQL 전환 가능. 금액은 원 단위 정수 저장 권장(부가세 소수 방지)
+- DB: 로컬 SQLite로 시작, SQLAlchemy로 감싸 PostgreSQL 전환 가능. 금액은 원 단위 정수로 저장
 - 인증: 정산 화면 비밀번호, 외부 변경 동작은 관리자 비밀번호(서버 측). 회사 운영용에서만 Cloudflare Access로 전체 접근 제한(11-1)
 - LLM·음성 인식: OpenAI API(Whisper)
 - DB 경로: 환경 변수 `OMG_DB_PATH`로 받는다(기본값 `backend/omg.db`). 공개용·운영용 DB를 이 값으로 분리한다.

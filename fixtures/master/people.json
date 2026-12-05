@@ -1,7 +1,7 @@
 [
   {"name": "광", "alias": "광", "role": ["PM"], "email": "gwang@example.test"},
   {"name": "추", "alias": "추", "role": ["PM", "TD"], "email": "chu@example.test"},
-  {"name": "규", "alias": "규", "role": ["감독", "배치담당"], "email": "gyu@example.test"},
+  {"name": "규", "alias": "규", "role": ["PM", "감독", "배치담당"], "email": "gyu@example.test"},
   {"name": "쩐", "alias": "쩐", "role": ["PM", "TD"], "email": "jjeon@example.test"},
   {"name": "종경", "alias": "종경", "role": ["PM", "TD"], "email": "jonggyeong@example.test"},
   {"name": "선겸", "alias": "선겸", "role": ["외주", "TD"], "email": "seongyeom@example.test"},
