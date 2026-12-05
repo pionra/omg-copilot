@@ -164,15 +164,7 @@ class _FakeCalendarList:
 
     def list(self, **kwargs: object) -> _FakeRequest:
         self.calls.append(kwargs)
-        page_token = kwargs.get("pageToken")
-        if page_token is None:
-            return _FakeRequest({
-                "items": [{"id": "other", "summary": "다른 캘린더"}],
-                "nextPageToken": "calendar-page-2",
-            })
-        return _FakeRequest({
-            "items": [{"id": CALENDAR_ID, "summary": "중계 일정 MVP 테스트"}],
-        })
+        raise AssertionError("calendarList must not be called")
 
 
 class _FakeEvents:
@@ -205,7 +197,7 @@ class _FakeCalendarService:
         return self.events_api
 
 
-def test_google_source_selects_exact_calendar_and_reads_all_pages() -> None:
+def test_google_source_reads_exact_calendar_without_calendar_list() -> None:
     fake = _FakeCalendarService()
     source = GoogleCalendarSource(
         service=fake,
@@ -220,7 +212,7 @@ def test_google_source_selects_exact_calendar_and_reads_all_pages() -> None:
     assert [event["id"] for event in events] == ["live-1", "live-2"]
     assert source.next_sync_token == "sync-123"
     assert source.page_counts == [1, 1]
-    assert len(fake.calendar_list.calls) == 2
+    assert fake.calendar_list.calls == []
     assert len(fake.events_api.calls) == 2
     first_call = fake.events_api.calls[0]
     assert first_call["calendarId"] == CALENDAR_ID
@@ -248,19 +240,22 @@ def test_live_sync_uses_source_and_read_back_without_writes(tmp_path: Path) -> N
     assert not any(hasattr(fake.events_api, name) for name in ("insert", "update", "delete"))
 
 
-def test_google_source_rejects_ambiguous_exact_calendar_name() -> None:
+def test_google_source_rejects_non_configured_calendar_id() -> None:
     fake = _FakeCalendarService()
-    setattr(
-        fake.calendar_list,
-        "list",
-        lambda **kwargs: _FakeRequest({
-            "items": [
-                {"id": "one", "summary": "중계 일정 MVP 테스트"},
-                {"id": "two", "summary": "중계 일정 MVP 테스트"},
-            ],
-        }),
-    )
     source = GoogleCalendarSource(service=fake, target_name="중계 일정 MVP 테스트")
 
-    with pytest.raises(ValueError, match="ambiguous"):
+    with pytest.raises(ValueError, match="exact test calendar"):
         source.fetch_events("one")
+
+
+def test_google_source_uses_events_when_calendar_list_would_be_forbidden() -> None:
+    class ForbiddenCalendarList(_FakeCalendarList):
+        def list(self, **kwargs: object) -> _FakeRequest:
+            raise RuntimeError("403 calendarList permission denied")
+
+    fake = _FakeCalendarService()
+    fake.calendar_list = ForbiddenCalendarList()
+    source = GoogleCalendarSource(service=fake)
+
+    assert [event["id"] for event in source.fetch_events(CALENDAR_ID)] == ["live-1", "live-2"]
+    assert len(fake.events_api.calls) == 2

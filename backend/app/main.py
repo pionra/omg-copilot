@@ -2,10 +2,11 @@
 
 import asyncio
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -73,16 +74,67 @@ def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
 _runtime_mail_service = _mail_service()
 _voice_service = VoiceInputService()
 _poll_task: asyncio.Task[None] | None = None
+_sync_logger = logging.getLogger("omg.sync")
+
+
+class _SyncHealth:
+    def __init__(self) -> None:
+        self.status = "never_synced"
+        self.last_synced_at: str | None = None
+        self.last_error: dict[str, str] | None = None
+
+    def success(self, synced_at: str) -> None:
+        self.status = "success"
+        self.last_synced_at = synced_at
+        self.last_error = None
+
+    def failure(self, exc: Exception) -> None:
+        self.status = "failure"
+        error_type = type(exc).__name__
+        message = str(exc)
+        sensitive_terms = (
+            "authorization",
+            "bearer",
+            "credential",
+            "password",
+            "secret",
+            "token",
+            "api_key",
+            "apikey",
+        )
+        safe_message = (
+            "sensitive error details redacted"
+            if any(term in message.lower() for term in sensitive_terms)
+            else message[:300]
+        )
+        self.last_error = {"type": error_type, "message": safe_message}
+        _sync_logger.error("calendar sync failed: %s: %s", error_type, safe_message)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "last_synced_at": self.last_synced_at,
+            "last_error": self.last_error,
+        }
+
+
+_sync_health = _SyncHealth()
+
+
+def _record_sync_success(synced_at: str) -> None:
+    _sync_health.success(synced_at)
 
 
 async def _poll_loop(poller: SyncPoller) -> None:
     while True:
         await asyncio.sleep(poller.interval_seconds())
         try:
-            poller.poll()
-        except Exception:
+            result = poller.poll()
+            if result is not None:
+                _record_sync_success(result.synced_at)
+        except Exception as exc:
             # A transient read/auth error must not kill the application loop.
-            continue
+            _sync_health.failure(exc)
 
 
 @asynccontextmanager
@@ -98,7 +150,7 @@ async def lifespan(_app: FastAPI):
         # Fixture mode must be immediately useful after a clean clone.  Do not
         # trigger OAuth on startup for live mode; that remains an explicit sync.
         if mode == "fixture" and not _sync_store.has_snapshot():
-            sync_service.sync(CALENDAR_ID)
+            _record_sync_success(sync_service.sync(CALENDAR_ID).synced_at)
         poller = SyncPoller(
             sync_service,
             _process_changed_event,
@@ -336,8 +388,12 @@ def close_settlement(
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "database": "ok" if database_is_reachable() else "error"}
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "database": "ok" if database_is_reachable() else "error",
+        "sync": _sync_health.as_dict(),
+    }
 
 
 def _queue_payload(item: ConfirmationQueueItem) -> dict[str, object]:
@@ -470,12 +526,17 @@ def sync_calendar(request: SyncRequest) -> dict[str, object]:
     try:
         result = service.sync(CALENDAR_ID)
     except ConnectionRequiredError as exc:
+        _sync_health.failure(exc)
         detail = (
             "oauth-approval-required"
             if "oauth-approval-required" in str(exc)
             else "connection-required"
         )
         raise HTTPException(status_code=503, detail=detail) from exc
+    except Exception as exc:
+        _sync_health.failure(exc)
+        raise HTTPException(status_code=502, detail="calendar synchronization failed") from exc
+    _record_sync_success(result.synced_at)
     for event in result.changed_events or []:
         _process_changed_event(event)
     return {

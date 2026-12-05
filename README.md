@@ -11,7 +11,7 @@
 ```sh
 cp .env.example .env
 # 데모 모드에서는 아래처럼 API_BASE_URL만 로컬 백엔드 주소로 입력합니다.
-printf 'API_BASE_URL=http://127.0.0.1:8000\nSYNC_POLL_MODE=fixture\n' >> .env
+printf 'API_BASE_URL=http://127.0.0.1:8100\nSYNC_POLL_MODE=fixture\n' >> .env
 uv sync --project backend
 cd frontend && npm ci && cd ..
 make check
@@ -23,9 +23,9 @@ make check
 
 ```sh
 # 터미널 1
-uv run --project backend uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8000
+uv run --project backend uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8100
 # 터미널 2
-cd frontend && npm run dev -- --hostname 127.0.0.1 --port 3000
+cd frontend && npm run dev -- --hostname 127.0.0.1 --port 3100
 ```
 
 Google 키가 없으면 기본 동기화 요청은 `fixture` 모드로 동작합니다. `fixtures/calendar_snapshot_2026-11-21.json`을 사용하며 Google OAuth가 필요하지 않습니다. 공개 인스턴스의 환경 변수는 `.env.example`의 빈 항목을 배포 담당자가 채웁니다.
@@ -83,7 +83,7 @@ cloudflared tunnel run <터널이름>
 curl -I https://omg.pionra.work
 ```
 
-`frontend/next.config.js`가 `/api/*`를 `.env`의 `API_BASE_URL` 백엔드로 rewrite합니다. `next start`는 127.0.0.1:3000, uvicorn은 127.0.0.1:8000에 바인딩합니다.
+`frontend/next.config.js`가 `/api/*`를 `.env`의 `API_BASE_URL` 백엔드로 rewrite합니다. 개발·검수 실행은 프론트 127.0.0.1:3100, uvicorn 127.0.0.1:8100에 바인딩합니다. 공개 복사본의 launchd 배포 포트는 이 카드의 범위 밖이며 배포 스크립트 설정을 그대로 사용합니다.
 
 `deploy/reset_demo.py`는 ICS 원본이 있으면 이를 파싱하고 snapshot 전체를 SQLite `calendar_events`에 import합니다. `fixtures/calendar_archive/test-calendar.ics`가 없으면 캘린더 복원만 건너뛰고 DB 초기화는 성공합니다. `--restore-test-calendar`를 붙여도 원본이 없으면 외부 쓰기를 하지 않습니다.
 
@@ -98,7 +98,7 @@ make check
 - 정산 입력 계약에서 `vendor_id`만 있는 업체 행을 허용하도록 보완했습니다.
 - 정산 인증 쿠키가 브라우저 JavaScript에 노출되지 않도록 서버 측 httpOnly 설정을 확인했습니다.
 - 잘못된 JSON 입력 뒤 정상 재시도와 재진입 후 마감 상태 보존을 검증했습니다.
-- stale 3000/8000 프로세스가 E2E 결과를 오염시킨 사례가 있어, 독립 검수 전 기존 서버를 종료하고 다시 실행합니다.
+- stale 3100/8100 프로세스가 E2E 결과를 오염시킬 수 있어, 독립 검수 전 기존 서버를 종료하고 다시 실행합니다.
 
 ## Hermes Kanban 카드
 

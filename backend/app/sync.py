@@ -161,28 +161,12 @@ class GoogleCalendarSource:
         return build("calendar", "v3", credentials=credentials, cache_discovery=False)
 
     def _resolve_calendar(self, requested_id: str) -> str:
-        matches: list[str] = []
-        page_token: str | None = None
-        while True:
-            params: dict[str, Any] = {"maxResults": 250, "showHidden": False}
-            if page_token:
-                params["pageToken"] = page_token
-            response = self.service.calendarList().list(**params).execute()
-            for calendar in response.get("items", []):
-                if calendar.get("summary") == self.target_name:
-                    calendar_id = calendar.get("id")
-                    if isinstance(calendar_id, str):
-                        matches.append(calendar_id)
-            page_token = response.get("nextPageToken")
-            if not page_token:
-                break
-        if not matches:
-            raise ValueError(f"exact calendar not found: {self.target_name}")
-        if len(matches) != 1:
-            raise ValueError(f"ambiguous exact calendar name: {self.target_name}")
-        if matches[0] != requested_id:
-            raise ValueError("resolved calendar is not the configured test calendar")
-        return matches[0]
+        if requested_id != CALENDAR_ID:
+            raise ValueError("only the exact test calendar is allowed")
+        # Do not discover calendars: calendarList requires a broader OAuth scope
+        # than the approved calendar.events scope. The configured ID is the
+        # allowlisted source of truth and is passed directly to events.list.
+        return requested_id
 
     def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]:
         self._resolve_calendar(calendar_id)
