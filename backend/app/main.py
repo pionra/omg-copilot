@@ -1,8 +1,10 @@
 """FastAPI application boundary."""
+import os
 from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from .db import database_is_reachable
@@ -17,6 +19,19 @@ from .sync import (
 )
 
 app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0")
+
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET"],
+    allow_headers=["*"]
+)
 
 _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
 _sync_store = MemorySyncStore()
