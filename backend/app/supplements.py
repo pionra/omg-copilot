@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .contact_mask import mask_text, mask_value
 from .db import SessionLocal
 from .models import CalendarEvent, CalendarSource, SupplementLink, SupplementRequest
 
@@ -162,14 +163,14 @@ def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str,
     input_payload = request.input_payload or {}
     return {
         "status": "pending" if request.status == "sent" else request.status,
-        "event": {
+        "event": mask_value({
             "event_id": raw_event.get("id"),
             "title": raw_event.get("summary", ""),
             "date": raw_event.get("start", {}),
-        },
+        }),
         "stage": request.stage,
-        "raw_text": input_payload.get("raw_text"),
-        "parsed": input_payload.get("parsed"),
+        "raw_text": mask_text(input_payload["raw_text"]) if input_payload.get("raw_text") else None,
+        "parsed": mask_value(input_payload.get("parsed")),
         "approval": {"approved": True, "approved_at": request.approved_at.isoformat()}
         if request.approved_at
         else None,
@@ -192,14 +193,15 @@ def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
         _, request = _load(token, session)
         if request.status == "approved":
             raise HTTPException(status_code=409, detail="supplement already approved")
-        parsed = parse_supplement_text(raw_text)
-        request.input_payload = {"raw_text": raw_text, "parsed": parsed}
+        masked_text = mask_text(raw_text)
+        parsed = parse_supplement_text(masked_text)
+        request.input_payload = {"raw_text": masked_text, "parsed": parsed}
         request.response_at = _now()
         request.status = "responded"
         session.commit()
         return {
             "status": "preview",
-            "raw_text": raw_text,
+            "raw_text": masked_text,
             "parsed": parsed,
             "calendar_writeback": False,
         }
@@ -213,7 +215,7 @@ def approve(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
         if request.status == "approved":
             raise HTTPException(status_code=409, detail="supplement already approved")
         existing = request.input_payload or {}
-        if existing.get("raw_text") != raw_text:
+        if existing.get("raw_text") != mask_text(raw_text):
             raise HTTPException(status_code=409, detail="preview required before approval")
         request.approved_at = _now()
         request.status = "approved"

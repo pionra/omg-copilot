@@ -78,3 +78,22 @@ def test_preview_requires_nonempty_text_and_does_not_approve() -> None:
     response = client.post(f"/supplement/{token}/preview", json={"raw_text": "  "})
     assert response.status_code == 422
     assert client.get(f"/supplement/{token}").json()["approval"] is None
+
+
+def test_supplement_payload_masks_contacts_without_sending_mail() -> None:
+    client = _client_with_fixture()
+    event_id = _sync_store.load().events[2]["id"]
+    token = client.post("/supplement/links", json={"event_id": event_id}).json()["token"]
+    raw_text = "장소: 서울\n연락처: alice@" + "private.example / 010-" + "4124-4220"
+
+    preview = client.post(f"/supplement/{token}/preview", json={"raw_text": raw_text})
+    assert preview.status_code == 200
+    body = preview.json()
+    assert "alice@" + "private.example" not in str(body)
+    assert "010-" + "4124-4220" not in str(body)
+    assert "name@example.test" in str(body)
+    assert "010-0000-0000" in str(body)
+
+    landing = client.get(f"/supplement/{token}").json()
+    assert "alice@" + "private.example" not in str(landing)
+    assert "010-" + "4124-4220" not in str(landing)

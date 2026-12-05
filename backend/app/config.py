@@ -19,6 +19,7 @@ class Settings:
     sync_poll_seconds: float
     mail_hourly_limit: int
     calendar_write_hourly_limit: int
+    mask_contacts: bool
 
 
 def _float(name: str, default: float) -> float:
@@ -50,4 +51,6 @@ def settings() -> Settings:
         sync_poll_seconds=_float("SYNC_POLL_SECONDS", 20.0),
         mail_hourly_limit=_int("MAIL_HOURLY_LIMIT", 100),
         calendar_write_hourly_limit=_int("CALENDAR_WRITE_HOURLY_LIMIT", 100),
+        mask_contacts=os.getenv("MASK_CONTACTS", "true").strip().lower()
+        not in {"0", "false", "no", "off"},
     )

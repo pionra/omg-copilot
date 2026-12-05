@@ -13,6 +13,7 @@ from typing import Any, Protocol, Sequence
 from sqlalchemy.orm import Session
 
 from .config import settings
+from .contact_mask import mask_text
 from .models import NotificationDelivery
 from .rate_limit import RateLimiter
 
@@ -119,8 +120,10 @@ class SupplementMailService:
         supplement_request_id: str | None = None,
         calendar_event_id: str | None = None,
     ) -> DeliveryResult:
-        selected = self.choose_recipient(candidates)
-        recipient = selected.email
+        subject = mask_text(subject)
+        body = mask_text(body)
+        chosen = self.choose_recipient(candidates)
+        recipient = chosen.email
         record = NotificationDelivery(
             supplement_request_id=supplement_request_id,
             calendar_event_id=calendar_event_id,

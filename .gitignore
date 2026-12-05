@@ -18,3 +18,4 @@ backend/.ruff_cache/
 *.tsbuildinfo
 playwright-report/
 test-results/
+fixtures/*_restored.json

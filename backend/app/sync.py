@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from .config import settings
+from .contact_mask import mask_value
 from .external_limits import calendar_write_limiter
 
 CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
@@ -344,12 +346,20 @@ class FileSyncStore:
 
 
 class SyncService:
-    def __init__(self, source: CalendarReadSource, store: SyncStore, mode: str = "fixture") -> None:
+    def __init__(
+        self,
+        source: CalendarReadSource,
+        store: SyncStore,
+        mode: str = "fixture",
+        *,
+        mask_contacts: bool | None = None,
+    ) -> None:
         if mode not in {"fixture", "live"}:
             raise ValueError("mode must be fixture or live")
         self.source = source
         self.store = store
         self.mode = mode
+        self.mask_contacts = settings().mask_contacts if mask_contacts is None else mask_contacts
 
     def sync(self, calendar_id: str = CALENDAR_ID) -> SyncResult:
         if calendar_id != CALENDAR_ID:
@@ -358,6 +368,8 @@ class SyncService:
             if self.store.has_snapshot() and self.source.sync_token is None:
                 self.source.sync_token = self.store.load().next_sync_token
         events = self.source.fetch_events(calendar_id)
+        if self.mask_contacts:
+            events = [mask_value(event) for event in events]
         event_ids = validate_events(events)
         previous = self.store.load() if self.store.has_snapshot() else None
         previous_by_id = {event["id"]: event for event in previous.events} if previous else {}

@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
+
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -137,8 +137,6 @@ def main() -> None:
     if not isinstance(snapshot, list) or not all(isinstance(item, dict) for item in snapshot):
         raise SystemExit("calendar snapshot must be a JSON array of event objects")
     calendar_id = settings().calendar_id or "fixture-calendar"
-    restored = ROOT / "fixtures/calendar_snapshot_restored.json"
-    shutil.copyfile(SNAPSHOT, restored)
     imported = restore_snapshot_to_database(snapshot, calendar_id)
     if not ICS_ARCHIVE.is_file():
         print(f"ICS archive not found; skipped calendar restore: {ICS_ARCHIVE}")
@@ -150,7 +148,7 @@ def main() -> None:
         else:
             print(f"validated {len(ics_events)} archived ICS events (calendar write not requested)")
     print(f"imported {imported} fixture events into SQLite at {database_path()}")
-    print(f"copied snapshot to {restored}")
+
 
 
 if __name__ == "__main__":

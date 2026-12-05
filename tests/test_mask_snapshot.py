@@ -1,4 +1,5 @@
 import json
+import importlib.util
 import re
 import subprocess
 import sys
@@ -47,6 +48,29 @@ def test_mask_script_masks_nested_text_and_is_idempotent(tmp_path: Path) -> None
     assert masked["creator"]["email"] == "pionra@gmail.com"
     assert masked["organizer"]["email"] == "pionra@gmail.com"
     assert masked["calendarId"] == source["calendarId"]
+
+
+def test_only_the_exact_test_calendar_id_is_preserved() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "contact_mask", ROOT / "backend" / "app" / "contact_mask.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    TEST_CALENDAR_ID = module.TEST_CALENDAR_ID
+    mask_value = module.mask_value
+
+    assert TEST_CALENDAR_ID == (
+        "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff"
+        "@group.calendar.google.com"
+    )
+    value = {
+        "calendarId": "other-calendar@" + "group.calendar.google.com",
+        "organizer": {"email": "other-calendar@" + "group.calendar.google.com"},
+    }
+    masked = mask_value(value)
+    assert masked["calendarId"] == "name@example.test"
+    assert masked["organizer"]["email"] == "name@example.test"
 
 
 def test_snapshot_has_no_unapproved_contact_patterns() -> None:
