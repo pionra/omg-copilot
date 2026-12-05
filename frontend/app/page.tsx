@@ -15,7 +15,7 @@ function eventIdFromPath() {
 }
 
 export default function Home() {
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(() => typeof window === "undefined" ? null : eventIdFromPath());
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [view, setView] = useState<"date" | "event">("date");
   const [category, setCategory] = useState<Category>("all");
@@ -32,21 +32,25 @@ export default function Home() {
   }, []);
   useEffect(() => {
     if (!detailId) { setDetail(null); return; }
+    let active = true;
     fetch(`${API_BASE}/board/events/${encodeURIComponent(detailId)}`)
       .then(async response => { if (!response.ok) { const payload = await response.json().catch(() => ({})); throw new Error(payload.detail === "event not found" ? `이벤트를 찾을 수 없습니다: ${payload.event_id ?? detailId}` : "이벤트 상세를 불러오지 못했습니다."); } return response.json(); })
-      .then(payload => { setDetail(payload); setError(""); })
-      .catch(reason => { setDetail(null); setError(reason instanceof Error ? reason.message : "이벤트 상세를 불러오지 못했습니다."); });
+      .then(payload => { if (active) { setDetail(payload); setError(""); } })
+      .catch(reason => { if (active) { setDetail(null); setError(reason instanceof Error ? reason.message : "이벤트 상세를 불러오지 못했습니다."); } });
+    return () => { active = false; };
   }, [detailId]);
   useEffect(() => {
     if (detailId) return;
+    let active = true;
     const params = new URLSearchParams();
     if (category !== "all") params.set("category", category);
     if (status !== "all") params.set("status", status);
     const query = params.toString() ? `?${params.toString()}` : "";
     fetch(`${API_BASE}/board/events${query}`)
       .then(async response => { if (!response.ok) throw new Error("일정 동기화 결과를 불러오지 못했습니다."); return response.json(); })
-      .then(payload => { setEvents(payload.events); setTotal(payload.total_count); setError(""); })
-      .catch(reason => setError(reason instanceof Error ? reason.message : "일정 결과를 불러오지 못했습니다."));
+      .then(payload => { if (active) { setEvents(payload.events); setTotal(payload.total_count); setError(""); } })
+      .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "일정 결과를 불러오지 못했습니다."); });
+    return () => { active = false; };
   }, [category, status, detailId]);
   const groups = useMemo(() => Object.entries(events.reduce<Record<string, EventRow[]>>((acc, event) => { (acc[event.date] ??= []).push(event); return acc; }, {})), [events]);
   const rows = view === "date" ? groups.flatMap(([date, entries]) => entries.map(event => ({ ...event, displayDate: date }))) : [...events].sort((a, b) => a.title.localeCompare(b.title, "ko"));

@@ -42,3 +42,13 @@ test("opens detail, returns to board, and shows typed not-found guidance", async
   await page.evaluate(() => { window.history.pushState({}, "", "/events/missing"); window.dispatchEvent(new PopStateEvent("popstate")); });
   await expect(page.locator(".notice[role=alert]")).toContainText("이벤트를 찾을 수 없습니다: missing");
 });
+
+test("keeps a direct not-found route from being replaced by an initial board load", async ({ page }) => {
+  await page.route("**/board/events", async route => {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    await route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } });
+  });
+  await page.route("**/board/events/not-a-real-event", route => route.fulfill({ status: 404, json: { detail: "event not found", event_id: "not-a-real-event" } }));
+  await page.goto("/events/not-a-real-event");
+  await expect(page.locator(".notice[role=alert]")).toHaveText("이벤트를 찾을 수 없습니다: not-a-real-event");
+});
