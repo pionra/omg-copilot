@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const events = [{ event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02", category: "중계", status: "확정", source: { event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02" }, summary: { pm: "추" } }];
 const detail = { source: { event_id: "fixture-1", title: "대표 중계-추", date: { date: "2025-01-02" }, location: "서울", description: "원문 설명" }, raw: { id: "fixture-1", summary: "대표 중계-추", location: "서울" }, normalized: { category: "중계", status: "확정", pm: "추", missing: [], flags: [] }, summary: { status: "확정", category: "중계", missing: [], flags: [] } };
+const detailWithStructuredMissing = { ...detail, source: { ...detail.source, event_id: "structured-missing", title: "디테이크미팅-추,배" }, summary: { status: "보완 요청", category: "중계", missing: [{ stage: "M3", item: "근무시간", owner: "추" }, { stage: "M4", item: "단가", owner: "배" }], flags: [] } };
 
 function boardRoute(page: import("@playwright/test").Page) {
   return page.route("**/board/events**", route => {
@@ -41,6 +42,18 @@ test("opens detail, returns to board, and shows typed not-found guidance", async
   await expect(page.getByRole("heading", { name: "일정 보드" })).toBeVisible();
   await page.evaluate(() => { window.history.pushState({}, "", "/events/missing"); window.dispatchEvent(new PopStateEvent("popstate")); });
   await expect(page.locator(".notice[role=alert]")).toContainText("이벤트를 찾을 수 없습니다: missing");
+});
+
+test("renders structured missing entries in the fixture event detail without console errors", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.route("**/board/events/structured-missing", route => route.fulfill({ json: detailWithStructuredMissing }));
+  await page.route("**/agent-runs?event_id=structured-missing", route => route.fulfill({ json: { runs: [] } }));
+  await page.goto("/events/structured-missing");
+  await expect(page.getByRole("heading", { name: "디테이크미팅-추,배" })).toBeVisible();
+  await expect(page.getByText("M3 · 근무시간 · 추", { exact: true })).toBeVisible();
+  await expect(page.getByText("M4 · 단가 · 배", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("keeps a direct not-found route from being replaced by an initial board load", async ({ page }) => {
