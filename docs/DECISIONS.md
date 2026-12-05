@@ -135,3 +135,11 @@
 - DB 경로는 환경 변수 `OMG_DB_PATH`(기본 `backend/omg.db`)로 받는다. 첫 DB 카드에서 `backend/app/db.py`의 고정 경로를 바꾸고 `.env.example`에 추가한다.
 - 보완 요청 수신자: 단계 책임자 → 작성자 → 관리자. 공개용은 허용 목록 밖이면 발송하지 않고 기록만 남긴다.
 - 인물 마스터 더미에서 `규`는 만규 감독(PM·감독 배치 담당, SPEC 2장)이며 TD가 아니다. PM·TD 겸임은 추·쩐·종경만이다.
+
+## M3 실행 결정 — 확정 (2026-12-05, 사용자 Pion 지시)
+- 테스트 메일 허용 목록(`TEST_EMAIL_ALLOWLIST`)은 `pionra@gmail.com`이다.
+- 메일은 Gmail API로 보낸다. `gmail.send` 권한 추가 로그인은 M3-2 시작 시점에 사용자가 직접 수행한다. M3-0과 M3-1은 메일 없이 먼저 진행한다.
+- 데모용 비밀번호는 사용자가 `.env`에 직접 입력한다. 변수명은 `SETTLEMENT_PASSWORD`, `ADMIN_PASSWORD`로 한다. 비밀번호 값은 저장소·로그·채팅에 기록하지 않는다.
+- 공개 첫 화면에는 정산 비밀번호만 안내하고 관리자 비밀번호는 표시하지 않는다.
+- 카드 검수 요청 템플릿은 `sysra가 kanban_request_review 도구를 reviewer="check"로 호출`로 작성한다. 터미널의 `hermes kanban assign`/`hermes kanban request-review` CLI 문구는 카드에 넣지 않는다.
+- M3-0은 사용자가 직접 unblock한다. M3-2 시작 전 Gmail API 권한 추가 로그인과 사용자 입력 게이트를 확인한다.
