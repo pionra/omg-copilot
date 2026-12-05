@@ -69,9 +69,12 @@ class CalendarReadSource(Protocol):
 
 
 class GoogleCalendarSource:
-    """Read one exact Google Calendar through the read-only Calendar API."""
+    """Google Calendar source with the app's approved OAuth scopes."""
 
-    SCOPES = ("https://www.googleapis.com/auth/calendar.readonly",)
+    SCOPES = (
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/gmail.send",
+    )
 
     def __init__(
         self,

@@ -49,7 +49,7 @@ AGENT_NAMES = (
     "equipment_vehicle", "director_assignment", "settlement", "input_assistant",
 )
 PARSE_STATUSES = ("pending", "success", "failed")
-DELIVERY_STATUSES = ("pending", "sent", "failed")
+DELIVERY_STATUSES = ("pending", "sent", "blocked", "failed")
 
 
 class TimestampMixin:
