@@ -12,7 +12,9 @@ from typing import Any, Protocol, Sequence
 
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .models import NotificationDelivery
+from .rate_limit import RateLimiter
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 
@@ -93,9 +95,12 @@ def mask_email(email: str | None) -> str:
 class SupplementMailService:
     """Route a supplement request and persist a non-sensitive delivery record."""
 
-    def __init__(self, adapter: MailAdapter, allowlist: set[str]) -> None:
+    def __init__(
+        self, adapter: MailAdapter, allowlist: set[str], limiter: RateLimiter | None = None
+    ) -> None:
         self._adapter = adapter
         self._allowlist = {address.strip().lower() for address in allowlist if address.strip()}
+        self._limiter = limiter or RateLimiter(settings().mail_hourly_limit)
 
     @staticmethod
     def choose_recipient(candidates: Sequence[RecipientCandidate]) -> RecipientCandidate:
@@ -129,6 +134,9 @@ class SupplementMailService:
             outcome = DeliveryOutcome.BLOCKED
         elif recipient.lower() not in self._allowlist:
             record.error_message = "recipient_not_allowlisted"
+            outcome = DeliveryOutcome.BLOCKED
+        elif not self._limiter.allow():
+            record.error_message = "hourly_rate_limit"
             outcome = DeliveryOutcome.BLOCKED
         else:
             try:

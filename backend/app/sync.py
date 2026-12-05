@@ -14,10 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-CALENDAR_ID = (
-    "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff"
-    "@group.calendar.google.com"
-)
+CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
 
 
 class ConnectionRequiredError(RuntimeError):
@@ -83,7 +80,7 @@ class GoogleCalendarSource:
         *,
         credentials_path: Path | None = None,
         token_path: Path | None = None,
-        target_name: str = "중계 일정 MVP 테스트",
+        target_name: str | None = None,
         time_min: str | None = None,
         time_max: str | None = None,
         timezone: str = "Asia/Seoul",
@@ -95,7 +92,7 @@ class GoogleCalendarSource:
         self.token_path = token_path or Path(
             os.getenv("GOOGLE_CALENDAR_TOKEN_PATH", "backend/token.json")
         )
-        self.target_name = target_name
+        self.target_name = target_name or os.getenv("GOOGLE_CALENDAR_NAME", "중계 일정 MVP 테스트")
         self.time_min = time_min or os.getenv("GOOGLE_CALENDAR_TIME_MIN")
         self.time_max = time_max or os.getenv("GOOGLE_CALENDAR_TIME_MAX")
         self.timezone = timezone
