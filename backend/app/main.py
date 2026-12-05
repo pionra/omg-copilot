@@ -1,4 +1,5 @@
 """FastAPI application boundary."""
+
 import asyncio
 import os
 from contextlib import asynccontextmanager
@@ -19,6 +20,9 @@ from .mail import (
 )
 from .migrations import upgrade
 from .parser import CalendarParser
+from .supplements import approve as approve_supplement
+from .supplements import create_link, read_link
+from .supplements import preview as preview_supplement
 from .sync import (
     CALENDAR_ID,
     ConnectionRequiredError,
@@ -75,9 +79,7 @@ async def lifespan(_app: FastAPI):
     if enabled:
         mode = os.getenv("SYNC_POLL_MODE", "fixture")
         source = (
-            FixtureCalendarSource(_FIXTURE_PATH)
-            if mode == "fixture"
-            else GoogleCalendarSource()
+            FixtureCalendarSource(_FIXTURE_PATH) if mode == "fixture" else GoogleCalendarSource()
         )
         poller = SyncPoller(
             SyncService(source, _sync_store, mode=mode),
@@ -97,16 +99,14 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0", lifespan=lifespan)
 
 _cors_origins = [
-    origin.strip()
-    for origin in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",")
-    if origin.strip()
+    origin.strip() for origin in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",") if origin.strip()
 ]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
     allow_credentials=False,
-    allow_methods=["GET"],
-    allow_headers=["*"]
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
 )
 
 _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
@@ -119,13 +119,15 @@ _runtime_graph = build_graph()
 def _process_changed_event(event: dict[str, object]) -> None:
     """Dispatch one sync change without changing the sync adapter itself."""
     with SessionLocal() as session:
-        _runtime_graph.invoke({
-            "event": event,
-            "session": session,
-            "trigger_type": "calendar_sync",
-            "mail_service": _runtime_mail_service,
-            "mail_candidates": _mail_candidates(event),
-        })
+        _runtime_graph.invoke(
+            {
+                "event": event,
+                "session": session,
+                "trigger_type": "calendar_sync",
+                "mail_service": _runtime_mail_service,
+                "mail_candidates": _mail_candidates(event),
+            }
+        )
         session.commit()
 
 
@@ -133,9 +135,83 @@ class SyncRequest(BaseModel):
     mode: Literal["fixture", "live"] = "fixture"
 
 
+class SupplementLinkRequest(BaseModel):
+    event_id: str
+    stage: Literal["intake", "td_assignment", "operations", "technical", "change_management"] = (
+        "intake"
+    )
+
+
+class SupplementTextRequest(BaseModel):
+    raw_text: str
+
+
+def _supplement_event(event_id: str) -> dict[str, object]:
+    try:
+        snapshot = _sync_store.load()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
+    event = next((item for item in snapshot.events if item.get("id") == event_id), None)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event not found")
+    return event
+
+
+def _supplement_event_from_request(token: str) -> dict[str, object]:
+    """Resolve a link's event without exposing token storage details in the route."""
+    from sqlalchemy import select
+
+    from .models import CalendarEvent, SupplementLink, SupplementRequest
+    from .supplements import _hash
+
+    with SessionLocal() as session:
+        link = session.scalar(
+            select(SupplementLink).where(SupplementLink.token_hash == _hash(token))
+        )
+        if link is None:
+            raise HTTPException(status_code=404, detail="supplement link not found")
+        request = session.get(SupplementRequest, link.supplement_request_id)
+        if request is None:
+            raise HTTPException(status_code=404, detail="supplement request not found")
+        event = session.get(CalendarEvent, request.calendar_event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="event not found")
+        return {
+            "id": event.google_event_id,
+            "summary": event.raw_title or "",
+            "start": {"dateTime": event.raw_start.isoformat()},
+            "location": event.raw_location or "",
+            "description": event.raw_description or "",
+        }
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "database": "ok" if database_is_reachable() else "error"}
+
+
+@app.post("/supplement/links", status_code=201)
+def create_supplement_link(request: SupplementLinkRequest) -> dict[str, object]:
+    event = _supplement_event(request.event_id)
+    return create_link(event, request.stage)
+
+
+@app.get("/supplement/{token}")
+def get_supplement(token: str) -> dict[str, object]:
+    event = _supplement_event_from_request(token)
+    return read_link(token, event)
+
+
+@app.post("/supplement/{token}/preview")
+def preview_supplement_input(token: str, request: SupplementTextRequest) -> dict[str, object]:
+    event = _supplement_event_from_request(token)
+    return preview_supplement(token, event, request.raw_text)
+
+
+@app.post("/supplement/{token}/approve")
+def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict[str, object]:
+    event = _supplement_event_from_request(token)
+    return approve_supplement(token, event, request.raw_text)
 
 
 @app.post("/sync")
@@ -211,20 +287,22 @@ def read_board_events(
             continue
         start = raw.get("start", {})
         date = start.get("date", start.get("dateTime", "")) if isinstance(start, dict) else start
-        events.append({
-            "event_id": raw["id"],
-            "title": raw.get("summary", "(제목 없음)"),
-            "date": date[:10] if isinstance(date, str) else "",
-            "category": normalized["category"],
-            "status": normalized["status"],
-            "summary": {
-                "pm": normalized.get("pm"),
-                "td": normalized.get("td", []),
-                "pay": normalized.get("pay", []),
-                "flags": normalized.get("flags", []),
-            },
-            "source": {"event_id": raw["id"], "title": raw.get("summary", ""), "date": date},
-        })
+        events.append(
+            {
+                "event_id": raw["id"],
+                "title": raw.get("summary", "(제목 없음)"),
+                "date": date[:10] if isinstance(date, str) else "",
+                "category": normalized["category"],
+                "status": normalized["status"],
+                "summary": {
+                    "pm": normalized.get("pm"),
+                    "td": normalized.get("td", []),
+                    "pay": normalized.get("pay", []),
+                    "flags": normalized.get("flags", []),
+                },
+                "source": {"event_id": raw["id"], "title": raw.get("summary", ""), "date": date},
+            }
+        )
     events.sort(key=lambda event: (str(event["date"]), str(event["event_id"])))
     return {
         "status": "success",

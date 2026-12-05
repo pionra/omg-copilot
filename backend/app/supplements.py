@@ -1,0 +1,234 @@
+"""Tokenized, app-DB-only supplement input workflow."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .db import SessionLocal
+from .models import CalendarEvent, CalendarSource, SupplementLink, SupplementRequest
+
+LINK_TTL = timedelta(days=7)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def parse_supplement_text(raw_text: str) -> dict[str, Any]:
+    """Parse predictable ``label: value`` lines while retaining unstructured notes."""
+    parsed: dict[str, Any] = {"fields": {}, "notes": []}
+    labels = {
+        "장소": "location",
+        "td": "td",
+        "감독": "director",
+        "카메라": "camera",
+        "견적": "quote",
+    }
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if ":" in line:
+            label, value = (part.strip() for part in line.split(":", 1))
+            key = labels.get(label.casefold(), labels.get(label, label))
+            parsed["fields"][key] = value
+            parsed[key] = value
+        else:
+            parsed["notes"].append(line)
+    parsed["raw_length"] = len(raw_text)
+    return parsed
+
+
+def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
+    event_id = str(raw.get("id", ""))
+    event = session.scalar(select(CalendarEvent).where(CalendarEvent.google_event_id == event_id))
+    if event:
+        return event
+    source = session.scalar(
+        select(CalendarSource).where(CalendarSource.google_calendar_id == "fixture-calendar")
+    )
+    if source is None:
+        source = CalendarSource(
+            google_calendar_id="fixture-calendar",
+            display_name="중계 일정 MVP 테스트",
+            source_kind="fixture",
+            is_write_allowed=False,
+        )
+        session.add(source)
+        session.flush()
+    start_value = raw.get("start", {})
+    end_value = raw.get("end", {})
+    start_text = (
+        start_value.get("dateTime", start_value.get("date"))
+        if isinstance(start_value, dict)
+        else start_value
+    )
+    end_text = (
+        end_value.get("dateTime", end_value.get("date"))
+        if isinstance(end_value, dict)
+        else end_value
+    )
+    start = datetime.fromisoformat(str(start_text).replace("Z", "+00:00")) if start_text else _now()
+    end = (
+        datetime.fromisoformat(str(end_text).replace("Z", "+00:00"))
+        if end_text
+        else start + timedelta(hours=1)
+    )
+    event = CalendarEvent(
+        calendar_source_id=source.id,
+        google_event_id=event_id,
+        ical_uid=raw.get("iCalUID"),
+        creator_email=(raw.get("creator") or {}).get("email")
+        if isinstance(raw.get("creator"), dict)
+        else None,
+        google_etag=str(raw.get("etag", "fixture")),
+        raw_title=raw.get("summary"),
+        raw_location=raw.get("location"),
+        raw_description=raw.get("description"),
+        raw_start=start,
+        raw_end=end,
+        raw_timezone=None,
+        raw_extended_properties=raw.get("extendedProperties"),
+        is_deleted=False,
+        last_seen_at=_now(),
+    )
+    session.add(event)
+    session.flush()
+    return event
+
+
+def create_link(raw_event: dict[str, Any], stage: str = "intake") -> dict[str, Any]:
+    if not raw_event.get("id"):
+        raise HTTPException(status_code=404, detail="event not found")
+    if stage not in {"intake", "td_assignment", "operations", "technical", "change_management"}:
+        raise HTTPException(status_code=422, detail="invalid supplement stage")
+    token = secrets.token_urlsafe(32)
+    with SessionLocal() as session:
+        event = _event_from_store(session, raw_event)
+        request = SupplementRequest(
+            calendar_event_id=event.id,
+            stage=stage,
+            missing_items=[],
+            status="sent",
+            assignee_email=event.creator_email,
+        )
+        session.add(request)
+        session.flush()
+        link = SupplementLink(
+            supplement_request_id=request.id,
+            token_hash=_hash(token),
+            expires_at=_now() + LINK_TTL,
+        )
+        session.add(link)
+        session.commit()
+        return {
+            "token": token,
+            "token_hash": link.token_hash,
+            "expires_at": link.expires_at.isoformat(),
+            "request_id": request.id,
+        }
+
+
+def _is_expired(value: datetime) -> bool:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value <= _now()
+
+
+def _load(token: str, session: Session) -> tuple[SupplementLink, SupplementRequest]:
+    link = session.scalar(select(SupplementLink).where(SupplementLink.token_hash == _hash(token)))
+    if link is None:
+        raise HTTPException(status_code=404, detail="supplement link not found")
+    request = session.get(SupplementRequest, link.supplement_request_id)
+    if request is None:
+        raise HTTPException(status_code=404, detail="supplement request not found")
+    if _is_expired(link.expires_at):
+        raise HTTPException(status_code=410, detail="supplement link expired")
+    return link, request
+
+
+def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str, Any]:
+    input_payload = request.input_payload or {}
+    return {
+        "status": "pending" if request.status == "sent" else request.status,
+        "event": {
+            "event_id": raw_event.get("id"),
+            "title": raw_event.get("summary", ""),
+            "date": raw_event.get("start", {}),
+        },
+        "stage": request.stage,
+        "raw_text": input_payload.get("raw_text"),
+        "parsed": input_payload.get("parsed"),
+        "approval": {"approved": True, "approved_at": request.approved_at.isoformat()}
+        if request.approved_at
+        else None,
+        "expires_at": None,
+    }
+
+
+def read_link(token: str, raw_event: dict[str, Any]) -> dict[str, Any]:
+    with SessionLocal() as session:
+        link, request = _load(token, session)
+        result = _payload(request, raw_event)
+        result["expires_at"] = link.expires_at.isoformat()
+        return result
+
+
+def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, Any]:
+    if not raw_text.strip():
+        raise HTTPException(status_code=422, detail="raw_text must not be empty")
+    with SessionLocal() as session:
+        _, request = _load(token, session)
+        if request.status == "approved":
+            raise HTTPException(status_code=409, detail="supplement already approved")
+        parsed = parse_supplement_text(raw_text)
+        request.input_payload = {"raw_text": raw_text, "parsed": parsed}
+        request.response_at = _now()
+        request.status = "responded"
+        session.commit()
+        return {
+            "status": "preview",
+            "raw_text": raw_text,
+            "parsed": parsed,
+            "calendar_writeback": False,
+        }
+
+
+def approve(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, Any]:
+    if not raw_text.strip():
+        raise HTTPException(status_code=422, detail="raw_text must not be empty")
+    with SessionLocal() as session:
+        link, request = _load(token, session)
+        if request.status == "approved":
+            raise HTTPException(status_code=409, detail="supplement already approved")
+        existing = request.input_payload or {}
+        if existing.get("raw_text") != raw_text:
+            raise HTTPException(status_code=409, detail="preview required before approval")
+        request.approved_at = _now()
+        request.status = "approved"
+        link.used_at = request.approved_at
+        session.commit()
+        result = _payload(request, raw_event)
+        result["calendar_writeback"] = False
+        return result
+
+
+def expire_link_for_test(token: str) -> None:
+    with SessionLocal() as session:
+        link = session.scalar(
+            select(SupplementLink).where(SupplementLink.token_hash == _hash(token))
+        )
+        if link:
+            link.expires_at = _now() - timedelta(seconds=1)
+            session.commit()

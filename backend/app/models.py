@@ -35,8 +35,12 @@ def enum_check(column: str, values: tuple[str, ...], name: str) -> CheckConstrai
 
 
 CHANGE_SOURCES = (
-    "calendar_sync", "pm_calendar_edit", "app_correction", "input_assistant",
-    "agent_proposal_approved", "rollback",
+    "calendar_sync",
+    "pm_calendar_edit",
+    "app_correction",
+    "input_assistant",
+    "agent_proposal_approved",
+    "rollback",
 )
 PERSON_TYPES = ("pm", "td", "freelancer", "internal", "vendor_contact", "director")
 VENDOR_KINDS = ("primary", "emergency")
@@ -45,9 +49,15 @@ REQUEST_STATUSES = ("open", "sent", "responded", "approved", "dismissed")
 SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
 LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
 AGENT_NAMES = (
-    "orchestrator", "collector_parser", "review_supplement", "supplement_request",
+    "orchestrator",
+    "collector_parser",
+    "review_supplement",
+    "supplement_request",
     "change_notification",
-    "equipment_vehicle", "director_assignment", "settlement", "input_assistant",
+    "equipment_vehicle",
+    "director_assignment",
+    "settlement",
+    "input_assistant",
 )
 PARSE_STATUSES = ("pending", "success", "failed")
 DELIVERY_STATUSES = ("pending", "sent", "blocked", "failed")
@@ -267,6 +277,19 @@ class SupplementRequest(TimestampMixin, UpdatedTimestampMixin, Base):
     response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     input_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class SupplementLink(TimestampMixin, Base):
+    __tablename__ = "supplement_links"
+    __table_args__ = (
+        UniqueConstraint("token_hash"),
+        Index("ix_supplement_links_expires_at", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    supplement_request_id: Mapped[str] = mapped_column(ForeignKey("supplement_requests.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class NotificationDelivery(TimestampMixin, Base):
