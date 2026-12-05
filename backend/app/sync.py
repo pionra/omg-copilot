@@ -14,10 +14,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-CALENDAR_ID = (
-    "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff"
-    "@group.calendar.google.com"
-)
+from .external_limits import calendar_write_limiter
+
+CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
 
 
 class ConnectionRequiredError(RuntimeError):
@@ -70,6 +69,23 @@ class CalendarReadSource(Protocol):
     def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]: ...
 
 
+class CalendarWriteProvider(Protocol):
+    def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class CalendarWriteService:
+    """Rate-limited boundary for every calendar write provider call."""
+
+    def __init__(self, provider: CalendarWriteProvider, *, limiter: Any | None = None) -> None:
+        self._provider = provider
+        self._limiter = limiter or calendar_write_limiter()
+
+    def insert(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any] | None:
+        if not self._limiter.allow():
+            return None
+        return self._provider.insert_event(calendar_id, event)
+
+
 class GoogleCalendarSource:
     """Google Calendar source with the app's approved OAuth scopes."""
 
@@ -83,7 +99,7 @@ class GoogleCalendarSource:
         *,
         credentials_path: Path | None = None,
         token_path: Path | None = None,
-        target_name: str = "중계 일정 MVP 테스트",
+        target_name: str | None = None,
         time_min: str | None = None,
         time_max: str | None = None,
         timezone: str = "Asia/Seoul",
@@ -95,7 +111,7 @@ class GoogleCalendarSource:
         self.token_path = token_path or Path(
             os.getenv("GOOGLE_CALENDAR_TOKEN_PATH", "backend/token.json")
         )
-        self.target_name = target_name
+        self.target_name = target_name or os.getenv("GOOGLE_CALENDAR_NAME", "중계 일정 MVP 테스트")
         self.time_min = time_min or os.getenv("GOOGLE_CALENDAR_TIME_MIN")
         self.time_max = time_max or os.getenv("GOOGLE_CALENDAR_TIME_MAX")
         self.timezone = timezone
@@ -209,6 +225,13 @@ class GoogleCalendarSource:
                 self.next_sync_token = token if isinstance(token, str) else None
                 break
         return copy.deepcopy(events)
+
+    def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        self._resolve_calendar(calendar_id)
+        response = self.service.events().insert(calendarId=calendar_id, body=event).execute()
+        if not isinstance(response, dict):
+            raise ValueError("Google Calendar returned invalid write response")
+        return response
 
 
 class SyncStore(Protocol):
