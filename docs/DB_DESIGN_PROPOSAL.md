@@ -1,6 +1,6 @@
 # OMG 중계 일정·정산 코파일럿 DB 설계 제안
 
-- 상태: **M0 제안 문서**
+- 상태: **승인됨 (2026-12-05, 사용자 Pion)** — 7장 미결 10개는 SPEC 11-2장 결정으로 확정
 - 범위: SQLAlchemy로 감싼 SQLite 논리 설계. 실제 테이블·DDL·마이그레이션은 만들지 않는다.
 - 기준: [SPEC.md](SPEC.md), [DECISIONS.md](DECISIONS.md), [AGENTS.md](../AGENTS.md)
 - 승인 게이트: 이 문서는 `check`의 독립 검수와 PM의 사용자 승인 전까지 제안으로만 취급한다. 승인 전에는 migration을 생성하지 않는다.
@@ -217,6 +217,8 @@ equipment_vendors 1──N settlement_lines (nullable)
 - 트랜잭션 경계 후보: (1) 동기화 원문 upsert + 버전 기록, (2) 승인된 정정의 write-back 결과 + 새 버전 기록, (3) 정산 마감 + 사용 버전 snapshot. 외부 API 성공과 DB commit의 재시도/보상 처리는 구현 카드에서 별도로 설계한다.
 
 ## 7. 보류·미결 결정
+
+> 2026-12-05 승인: 아래 10개는 SPEC 11-2장(1 문자열 UUID, 2 `event_version_id`만, 3 단일 timestamp, 4 책임자→작성자→관리자, 5 `YYYY-MM`·세금 미계산, 6 기간 겹침 오류, 7 장비·차량 보류, 8 DB CHECK, 9 90일·이메일 마스킹, 10 문자열+CHECK)대로 확정됐다.
 
 다음은 명세에 없는 값을 확정하지 않고 migration 전에 결정할 항목이다.
 
