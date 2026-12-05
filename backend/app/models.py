@@ -331,6 +331,7 @@ class SettlementPeriod(TimestampMixin, UpdatedTimestampMixin, Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_by_person_id: Mapped[str | None] = mapped_column(ForeignKey("people.id"), nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    calculation_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class SettlementLine(TimestampMixin, Base):

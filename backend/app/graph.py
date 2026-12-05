@@ -12,6 +12,7 @@ from .mail import RecipientCandidate
 from .models import AgentRun
 from .parser import CalendarParser
 from .review import review_event
+from .settlement import calculate_settlement
 
 
 class GraphState(TypedDict, total=False):
@@ -26,6 +27,10 @@ class GraphState(TypedDict, total=False):
     nodes: list[str]
     skipped: bool
     mail_outcome: str
+    settlement_request: bool
+    settlement_month: str
+    settlement_items: list[dict[str, Any]]
+    settlement_result: dict[str, Any]
 
 
 def _event_id(state: GraphState) -> str:
@@ -33,7 +38,8 @@ def _event_id(state: GraphState) -> str:
 
 
 def _log(
-    state: GraphState, name: str, input_summary: dict[str, Any], output: dict[str, Any]
+    state: GraphState, name: str, input_summary: dict[str, Any], output: dict[str, Any],
+    event_version_id: str | None = None,
 ) -> None:
     session = state.get("session")
     if session is None:
@@ -43,6 +49,7 @@ def _log(
         agent_name=name,
         trigger_type=state.get("trigger_type", "calendar_sync"),
         calendar_event_id=_event_id(state),
+        event_version_id=event_version_id,
         status="success",
         started_at=now,
         finished_at=now,
@@ -114,9 +121,25 @@ def _send_supplement(state: GraphState) -> GraphState:
 
 
 def _route(state: GraphState) -> str:
+    if state.get("settlement_request"):
+        return "settlement"
     if state.get("skipped"):
         return "done"
     return "parse"
+
+
+def _settlement(state: GraphState) -> GraphState:
+    items = state.get("settlement_items", [])
+    result = calculate_settlement(state.get("settlement_month", ""), items)
+    _log(
+        state,
+        "settlement",
+        {"event_id": _event_id(state), "item_count": len(items)},
+        {"decision": "calculated", "total_amount_manwon": result["total_amount_manwon"],
+         "tax_calculated": result["tax_calculated"]},
+        str(items[0].get("version_id")) if items and items[0].get("version_id") else None,
+    )
+    return {**state, "settlement_result": result, "nodes": [*state.get("nodes", []), "settlement"]}
 
 
 def _after_review(state: GraphState) -> str:
@@ -130,8 +153,12 @@ class RuntimeGraph:
         graph.add_node("parse", _parse)
         graph.add_node("review", _review)
         graph.add_node("send", _send_supplement)
+        graph.add_node("settlement", _settlement)
         graph.add_edge(START, "orchestrator")
-        graph.add_conditional_edges("orchestrator", _route, {"parse": "parse", "done": END})
+        graph.add_conditional_edges(
+            "orchestrator", _route, {"parse": "parse", "settlement": "settlement", "done": END}
+        )
+        graph.add_edge("settlement", END)
         graph.add_edge("parse", "review")
         graph.add_conditional_edges("review", _after_review, {"send": "send", "done": END})
         graph.add_edge("send", END)

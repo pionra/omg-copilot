@@ -1,12 +1,13 @@
 """FastAPI application boundary."""
 
 import asyncio
+import hmac
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -20,6 +21,7 @@ from .mail import (
 )
 from .migrations import upgrade
 from .parser import CalendarParser
+from .settlement import close_period, settlement_token, verify_settlement_password
 from .supplements import approve as approve_supplement
 from .supplements import create_link, read_link
 from .supplements import preview as preview_supplement
@@ -146,6 +148,20 @@ class SupplementTextRequest(BaseModel):
     raw_text: str
 
 
+class SettlementAuthRequest(BaseModel):
+    password: str
+
+
+class SettlementCloseRequest(BaseModel):
+    items: list[dict[str, object]]
+
+
+def _settlement_authenticated(request: object) -> bool:
+    # Starlette's Request is intentionally duck-typed to keep this helper small.
+    cookies = getattr(request, "cookies", {})
+    return hmac.compare_digest(str(cookies.get("omg_settlement", "")), settlement_token())
+
+
 def _supplement_event(event_id: str) -> dict[str, object]:
     try:
         snapshot = _sync_store.load()
@@ -183,6 +199,68 @@ def _supplement_event_from_request(token: str) -> dict[str, object]:
             "location": event.raw_location or "",
             "description": event.raw_description or "",
         }
+
+
+@app.post("/settlement/auth")
+def settlement_auth(request: SettlementAuthRequest, response: Response) -> dict[str, str]:
+    try:
+        valid = verify_settlement_password(request.password)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503, detail="settlement authentication unavailable"
+        ) from exc
+    if not valid:
+        raise HTTPException(status_code=401, detail="invalid settlement password")
+    response.set_cookie("omg_settlement", settlement_token(), httponly=True, samesite="strict")
+    return {"status": "authenticated"}
+
+
+@app.get("/settlement/{period_month}")
+def settlement_period(period_month: str, request: Request) -> dict[str, object]:
+    try:
+        authenticated = _settlement_authenticated(request)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503, detail="settlement authentication unavailable"
+        ) from exc
+    if not authenticated:
+        raise HTTPException(status_code=401, detail="settlement authentication required")
+    from sqlalchemy import select
+
+    from .models import SettlementPeriod
+    with SessionLocal() as session:
+        period = session.scalar(
+            select(SettlementPeriod).where(SettlementPeriod.period_month == period_month)
+        )
+        return {
+            "period_month": period_month,
+            "status": period.status if period else "draft",
+            "snapshot": period.calculation_snapshot if period else None,
+        }
+
+
+@app.post("/settlement/{period_month}/close")
+def close_settlement(
+    period_month: str, request: Request, payload: SettlementCloseRequest
+) -> dict[str, object]:
+    try:
+        authenticated = _settlement_authenticated(request)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503, detail="settlement authentication unavailable"
+        ) from exc
+    if not authenticated:
+        raise HTTPException(status_code=401, detail="settlement authentication required")
+    with SessionLocal.begin() as session:
+        result = close_period(session, period_month, payload.items)
+        if payload.items:
+            first_event = str(payload.items[0].get("event_id", "settlement"))
+            _runtime_graph.invoke({
+                "event": {"id": first_event}, "session": session,
+                "trigger_type": "settlement_close", "settlement_request": True,
+                "settlement_month": period_month, "settlement_items": payload.items,
+            })
+        return result
 
 
 @app.get("/health")

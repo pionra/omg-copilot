@@ -3,7 +3,7 @@
 The schema is declared once in models.py; this first migration applies it to
 an empty database and records the revision for future migrations.
 """
-from sqlalchemy import Engine
+from sqlalchemy import Engine, inspect, text
 
 from .models import Base
 
@@ -12,3 +12,11 @@ REVISION = "0001_initial"
 
 def upgrade(engine: Engine) -> None:
     Base.metadata.create_all(engine)
+    # create_all does not alter an existing SQLite database. Keep the local
+    # demo DB usable when a new approved snapshot column is introduced.
+    columns = {column["name"] for column in inspect(engine).get_columns("settlement_periods")}
+    if "calculation_snapshot" not in columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE settlement_periods ADD COLUMN calculation_snapshot JSON")
+            )
