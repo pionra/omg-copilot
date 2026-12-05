@@ -1,7 +1,9 @@
 from pathlib import Path
 
 from app.config import settings
+from app.external_limits import calendar_write_limiter
 from app.mail import RateLimiter
+from app.sync import CalendarWriteService
 
 
 def test_settings_are_loaded_from_environment(monkeypatch):
@@ -27,6 +29,22 @@ def test_rate_limiter_allows_only_configured_hourly_budget(monkeypatch):
     assert limiter.allow() is True
     assert limiter.allow() is False
     assert limiter.allow() is True
+
+
+def test_calendar_write_service_blocks_provider_after_shared_hourly_budget(monkeypatch):
+    monkeypatch.setenv("CALENDAR_WRITE_HOURLY_LIMIT", "1")
+    limiter = calendar_write_limiter(reset=True)
+    calls = []
+
+    class Provider:
+        def insert_event(self, calendar_id, event):
+            calls.append((calendar_id, event))
+            return {"id": "created"}
+
+    service = CalendarWriteService(Provider(), limiter=limiter)
+    assert service.insert("test-calendar", {"summary": "one"})["id"] == "created"
+    assert service.insert("test-calendar", {"summary": "two"}) is None
+    assert len(calls) == 1
 
 
 def test_env_example_has_names_without_values():

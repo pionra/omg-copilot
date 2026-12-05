@@ -10,7 +10,8 @@
 
 ```sh
 cp .env.example .env
-# .env에 로컬 실행에 필요한 값을 직접 입력합니다.
+# 데모 모드에서는 아래처럼 API_BASE_URL만 로컬 백엔드 주소로 입력합니다.
+printf 'API_BASE_URL=http://127.0.0.1:8000\nSYNC_POLL_MODE=fixture\n' >> .env
 uv sync --project backend
 cd frontend && npm ci && cd ..
 make check
@@ -33,10 +34,10 @@ Google 키가 없으면 기본 동기화 요청은 `fixture` 모드로 동작합
 
 ## 배포 준비
 
-- `frontend/next.config.ts`가 `/api/*`를 `API_BASE_URL` 백엔드로 rewrite합니다.
+- `frontend/next.config.js`가 `/api/*`를 `.env`의 `API_BASE_URL` 백엔드로 rewrite합니다.
 - `next build`와 `next start`는 127.0.0.1:3000, uvicorn은 127.0.0.1:8000에 바인딩합니다.
 - `deploy/mac/omg-backend.plist`, `omg-frontend.plist`, `omg-reset-demo.plist`는 각각 백엔드·프론트·매일 04:00 초기화용 초안입니다. 경로와 환경 변수는 운영자가 검토한 뒤 launchd에 등록합니다.
-- `deploy/reset_demo.py`는 fixture snapshot과 보관 ICS 경로를 검증하고 SQLite 스키마를 초기화합니다. 승인된 ICS 원본은 공개 전 운영자가 `fixtures/calendar_archive/test-calendar.ics`에 배치합니다.
+- `deploy/reset_demo.py`는 보관 ICS를 파싱하고 snapshot 전체를 SQLite `calendar_events`에 import합니다. `--restore-test-calendar`를 붙이면 OAuth로 설정된 테스트 캘린더에 ICS VEVENT를 쓰며, 쓰기 제한을 적용합니다. 승인된 ICS 원본은 공개 전 운영자가 `fixtures/calendar_archive/test-calendar.ics`에 배치합니다.
 
 ## 테스트 및 품질
 

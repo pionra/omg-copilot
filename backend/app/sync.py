@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from .external_limits import calendar_write_limiter
+
 CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
 
 
@@ -65,6 +67,23 @@ class SyncResult:
 
 class CalendarReadSource(Protocol):
     def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]: ...
+
+
+class CalendarWriteProvider(Protocol):
+    def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class CalendarWriteService:
+    """Rate-limited boundary for every calendar write provider call."""
+
+    def __init__(self, provider: CalendarWriteProvider, *, limiter: Any | None = None) -> None:
+        self._provider = provider
+        self._limiter = limiter or calendar_write_limiter()
+
+    def insert(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any] | None:
+        if not self._limiter.allow():
+            return None
+        return self._provider.insert_event(calendar_id, event)
 
 
 class GoogleCalendarSource:
@@ -206,6 +225,13 @@ class GoogleCalendarSource:
                 self.next_sync_token = token if isinstance(token, str) else None
                 break
         return copy.deepcopy(events)
+
+    def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        self._resolve_calendar(calendar_id)
+        response = self.service.events().insert(calendarId=calendar_id, body=event).execute()
+        if not isinstance(response, dict):
+            raise ValueError("Google Calendar returned invalid write response")
+        return response
 
 
 class SyncStore(Protocol):
