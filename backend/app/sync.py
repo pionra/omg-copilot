@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +63,7 @@ class SyncResult:
     synced_at: str
     next_sync_token: str | None
     limitations: list[str]
+    changed_events: list[dict[str, Any]] | None = None
 
 
 class CalendarReadSource(Protocol):
@@ -334,6 +336,12 @@ class SyncService:
                 self.source.sync_token = self.store.load().next_sync_token
         events = self.source.fetch_events(calendar_id)
         event_ids = validate_events(events)
+        previous = self.store.load() if self.store.has_snapshot() else None
+        previous_by_id = {event["id"]: event for event in previous.events} if previous else {}
+        changed_events = [
+            event for event in events
+            if previous is not None and previous_by_id.get(event["id"]) != event
+        ]
         synced_at = datetime.now(UTC).isoformat()
         next_sync_token = getattr(self.source, "next_sync_token", None)
         snapshot = SyncSnapshot(
@@ -353,7 +361,47 @@ class SyncService:
             synced_at,
             next_sync_token,
             snapshot.limitations,
+            changed_events,
         )
 
     def read_back(self) -> SyncSnapshot:
         return self.store.load()
+
+
+class SyncPoller:
+    """Run safe read-only syncs on a configurable interval.
+
+    The caller owns the lifecycle/thread. This small synchronous primitive keeps
+    Calendar I/O and orchestration injectable and is also suitable for a FastAPI
+    lifespan task.
+    """
+
+    def __init__(
+        self, service: SyncService, on_change: Any, *, enabled: bool | None = None
+    ) -> None:
+        self.service = service
+        self.on_change = on_change
+        self.enabled = (
+            enabled
+            if enabled is not None
+            else os.getenv("SYNC_POLL_ENABLED", "true").lower() not in {"0", "false", "no"}
+        )
+
+    @staticmethod
+    def interval_seconds() -> float:
+        try:
+            return max(0.1, float(os.getenv("SYNC_POLL_SECONDS", "20")))
+        except ValueError:
+            return 20.0
+
+    def poll(self) -> SyncResult | None:
+        if not self.enabled:
+            return None
+        result = self.service.sync()
+        for event in result.changed_events or []:
+            self.on_change(event)
+        return result
+
+    def run_once_after_interval(self) -> SyncResult | None:
+        time.sleep(self.interval_seconds())
+        return self.poll()

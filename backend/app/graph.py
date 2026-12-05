@@ -1,16 +1,144 @@
-"""LangGraph connection point without external calls in M0."""
-from typing import Any
+"""LangGraph runtime for calendar-change processing."""
+from __future__ import annotations
 
-from .contracts import AgentGraph
+from datetime import UTC, datetime
+from typing import Any, TypedDict, cast
+
+from langgraph.graph import END, START, StateGraph
+from sqlalchemy.orm import Session
+
+from .contracts import ParseOutput
+from .mail import RecipientCandidate
+from .models import AgentRun
+from .parser import CalendarParser
+from .review import review_event
 
 
-def build_graph() -> AgentGraph:
-    """Return the future orchestration graph seam.
+class GraphState(TypedDict, total=False):
+    event: dict[str, Any]
+    session: Session
+    parser: CalendarParser
+    parsed: ParseOutput
+    review: dict[str, Any]
+    mail_service: Any
+    mail_candidates: list[RecipientCandidate]
+    trigger_type: str
+    nodes: list[str]
+    skipped: bool
+    mail_outcome: str
 
-    M0 deliberately does not import or invoke LangGraph/OpenAI.
-    """
-    class PassthroughGraph:
-        def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
+
+def _event_id(state: GraphState) -> str:
+    return str(state.get("event", {}).get("id", "unknown"))
+
+
+def _log(
+    state: GraphState, name: str, input_summary: dict[str, Any], output: dict[str, Any]
+) -> None:
+    session = state.get("session")
+    if session is None:
+        return
+    now = datetime.now(UTC)
+    session.add(AgentRun(
+        agent_name=name,
+        trigger_type=state.get("trigger_type", "calendar_sync"),
+        calendar_event_id=None,
+        status="success",
+        started_at=now,
+        finished_at=now,
+        input_summary=input_summary,
+        output_summary=output,
+    ))
+    session.flush()
+
+
+def _orchestrator(state: GraphState) -> GraphState:
+    event = state["event"]
+    private = event.get("extendedProperties", {}).get("private", {})
+    marked = isinstance(private, dict) and bool(private.get("omg_app_version"))
+    if marked:
+        _log(state, "orchestrator", {"event_id": _event_id(state)}, {
+            "decision": "version_only",
+            "app_version": private.get("omg_app_version"),
+        })
+        return {**state, "skipped": True, "nodes": ["orchestrator"]}
+    _log(state, "orchestrator", {"event_id": _event_id(state)}, {"decision": "process"})
+    return {**state, "nodes": ["orchestrator"]}
+
+
+def _parse(state: GraphState) -> GraphState:
+    event = state.get("event", {})
+    parsed = state.get("parser", CalendarParser()).parse({"raw": event})
+    _log(
+        state,
+        "collector_parser",
+        {"event_id": _event_id(state), "fields": list(event)},
+        {"decision": "parsed", "category": parsed["normalized"].get("category")},
+    )
+    return {**state, "parsed": parsed, "nodes": [*state.get("nodes", []), "collector_parser"]}
+
+
+def _review(state: GraphState) -> GraphState:
+    parsed = state["parsed"]
+    result = review_event(cast(dict[str, Any], parsed))
+    _log(state, "review_supplement", {
+        "event_id": _event_id(state), "normalized_fields": list(parsed["normalized"]),
+    }, {"decision": result["status"], "missing_count": len(result["missing"])})
+    return {**state, "review": result, "nodes": [*state.get("nodes", []), "review_supplement"]}
+
+
+def _send_supplement(state: GraphState) -> GraphState:
+    review = state["review"]
+    service = state.get("mail_service")
+    outcome = "not_configured"
+    if service is not None:
+        result = service.send(
+            session=state.get("session"),
+            subject=f"보완 요청: {state['event'].get('summary', '(제목 없음)')}",
+            body="누락 항목: " + ", ".join(item["item"] for item in review["missing"]),
+            candidates=state.get("mail_candidates", []),
+            calendar_event_id=_event_id(state),
+        )
+        outcome = str(result.outcome)
+    _log(state, "review_supplement", {"event_id": _event_id(state), "missing": review["missing"]}, {
+        "decision": "sent" if outcome == "sent" else outcome,
+    })
+    return {
+        **state,
+        "nodes": [*state.get("nodes", []), "supplement_request"],
+        "mail_outcome": outcome,
+    }
+
+
+def _route(state: GraphState) -> str:
+    if state.get("skipped"):
+        return "done"
+    return "parse"
+
+
+def _after_review(state: GraphState) -> str:
+    return "send" if state.get("review", {}).get("missing") else "done"
+
+
+class RuntimeGraph:
+    def __init__(self) -> None:
+        graph = StateGraph(GraphState)
+        graph.add_node("orchestrator", _orchestrator)
+        graph.add_node("parse", _parse)
+        graph.add_node("review", _review)
+        graph.add_node("send", _send_supplement)
+        graph.add_edge(START, "orchestrator")
+        graph.add_conditional_edges("orchestrator", _route, {"parse": "parse", "done": END})
+        graph.add_edge("parse", "review")
+        graph.add_conditional_edges("review", _after_review, {"send": "send", "done": END})
+        graph.add_edge("send", END)
+        self._compiled = graph.compile()
+
+    def invoke(self, state: dict[str, Any]) -> dict[str, Any]:
+        if "event" not in state:
             return state
+        return cast(dict[str, Any], self._compiled.invoke(cast(GraphState, state)))
 
-    return PassthroughGraph()
+
+def build_graph() -> RuntimeGraph:
+    return RuntimeGraph()

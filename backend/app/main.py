@@ -8,7 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .db import database_is_reachable
+from .db import SessionLocal, database_is_reachable, engine
+from .graph import build_graph
+from .migrations import upgrade
 from .parser import CalendarParser
 from .sync import (
     CALENDAR_ID,
@@ -37,6 +39,15 @@ app.add_middleware(
 _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
 _PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
+upgrade(engine)
+_runtime_graph = build_graph()
+
+
+def _process_changed_event(event: dict[str, object]) -> None:
+    """Dispatch one sync change without changing the sync adapter itself."""
+    with SessionLocal() as session:
+        _runtime_graph.invoke({"event": event, "session": session, "trigger_type": "calendar_sync"})
+        session.commit()
 
 
 class SyncRequest(BaseModel):
@@ -66,6 +77,8 @@ def sync_calendar(request: SyncRequest) -> dict[str, object]:
             else "connection-required"
         )
         raise HTTPException(status_code=503, detail=detail) from exc
+    for event in result.changed_events or []:
+        _process_changed_event(event)
     return {
         "status": result.status,
         "mode": result.mode,
