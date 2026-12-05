@@ -15,13 +15,14 @@ from pydantic import BaseModel
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
+from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
     RecipientCandidate,
     SupplementMailService,
     allowlist_from_environment,
 )
 from .migrations import upgrade
-from .models import CalendarEvent, ConfirmationQueueItem, EventVersion
+from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
 from .parser import CalendarParser
 from .settlement import close_period, settlement_token, verify_settlement_password
 from .supplements import approve as approve_supplement
@@ -70,6 +71,7 @@ def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
 
 
 _runtime_mail_service = _mail_service()
+_voice_service = VoiceInputService()
 _poll_task: asyncio.Task[None] | None = None
 
 
@@ -113,6 +115,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0", lifespan=lifespan)
+
 
 def _cors_origins_from_environment() -> list[str]:
     """Return only explicitly configured origins; never guess local addresses."""
@@ -184,6 +187,11 @@ class ConfirmationQueueRequest(BaseModel):
 class ConfirmationApprovalRequest(BaseModel):
     admin_password: str
     approved_by: str = "demo user"
+
+
+class VoiceInputRequest(BaseModel):
+    admin_password: str
+    audio_text: str
 
 
 def _settlement_authenticated(request: object) -> bool:
@@ -559,6 +567,38 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
 def _event_not_found(event_id: str) -> JSONResponse:
     content = {"detail": "event not found", "event_id": event_id}
     return JSONResponse(status_code=404, content=content)
+
+
+@app.get("/agent-runs")
+def read_agent_runs(event_id: str | None = None) -> dict[str, object]:
+    """Return safe, chronological M3-M4 processing records for the log screen."""
+    from sqlalchemy import select
+
+    with SessionLocal() as session:
+        query = select(AgentRun).order_by(AgentRun.started_at, AgentRun.created_at)
+        if event_id:
+            query = query.where(AgentRun.calendar_event_id == event_id)
+        runs = session.scalars(query.limit(200)).all()
+        return {
+            "status": "success",
+            "count": len(runs),
+            "runs": [project_agent_run(run) for run in runs],
+        }
+
+
+@app.post("/input-assistant/voice")
+def voice_input(payload: VoiceInputRequest) -> dict[str, object]:
+    """Deterministic voice seam; production STT can replace audio_text later."""
+    if os.getenv("VOICE_INPUT_ENABLED", "false").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=404, detail="voice input disabled")
+    try:
+        _voice_service.limit = int(os.getenv("VOICE_HOURLY_LIMIT", "10"))
+        transcript = _voice_service.transcribe(payload.admin_password, payload.audio_text)
+    except VoiceRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="voice input hourly limit exceeded") from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="administrator authentication failed") from exc
+    return {"status": "preview", "transcript": transcript, "calendar_writeback": False}
 
 
 @app.get("/master/people")
