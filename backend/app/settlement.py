@@ -39,29 +39,37 @@ def calculate_settlement(period_month: str, items: list[dict[str, Any]]) -> dict
         if not isinstance(amount, int) or amount < 0:
             continue
         person = str(item.get("person") or item.get("person_id") or "")
-        if not person:
+        vendor_id = item.get("vendor_id")
+        if not person and not vendor_id:
             continue
         kind = str(item.get("kind", "freelance_labor"))
-        key = (str(item.get("event_id", "")), person, kind)
+        payee_key = person or str(vendor_id)
+        key = (str(item.get("event_id", "")), payee_key, kind)
         grouped.setdefault(key, {
             "event_id": item.get("event_id"),
             "version_id": item.get("version_id"),
             "version_number": item.get("version_number"),
-            "person": person,
+            "person": person or None,
             "person_id": item.get("person_id"),
+            "vendor_id": vendor_id,
             "amount_manwon": amount,
             "kind": kind,
             "settlement_type": item.get("settlement_type"),
         })
     lines = list(grouped.values())
     by_person: dict[str, int] = defaultdict(int)
+    by_vendor: dict[str, int] = defaultdict(int)
     for line in lines:
-        by_person[str(line["person"])] += int(line["amount_manwon"])
+        if line.get("person"):
+            by_person[str(line["person"])] += int(line["amount_manwon"])
+        elif line.get("vendor_id"):
+            by_vendor[str(line["vendor_id"])] += int(line["amount_manwon"])
     return {
         "period_month": period_month,
         "lines": lines,
         "by_person": dict(by_person),
-        "total_amount_manwon": sum(by_person.values()),
+        "by_vendor": dict(by_vendor),
+        "total_amount_manwon": sum(int(line["amount_manwon"]) for line in lines),
         "tax_manwon": 0,
         "tax_calculated": False,
     }
@@ -96,10 +104,10 @@ def close_period(
         session.add(SettlementLine(
             settlement_period_id=period.id,
             person_id=line.get("person_id"),
-            vendor_id=None,
+            vendor_id=line.get("vendor_id"),
             calendar_event_id=str(line["event_id"]),
             event_version_id=str(line["version_id"]),
-            line_kind=line["kind"],
+            line_kind="vendor" if line["kind"] == "vendor_cost" else line["kind"],
             amount_manwon=int(line["amount_manwon"]),
             settlement_type=line.get("settlement_type"),
             comparison_status="not_checked",
