@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import ParseInput, ParseOutput
+from .review import review_event
 
 _STATUS_SUFFIXES = ("취소예정", "예정", "취소")
 _NON_WORK_KEYWORDS = ("오프", "off", "휴가", "휴무", "학교", "종업식", "결혼식", "회의")
@@ -246,7 +247,9 @@ class CalendarParser:
         normalized["in_settlement"] = (
             normalized["category"] == "중계" and normalized["status"] == "확정"
         )
-        normalized["missing"] = []
+        review = review_event({"raw": raw, "normalized": normalized})
+        normalized["review"] = review
+        normalized["missing"] = copy.deepcopy(review["missing"])
         return {"raw": copy.deepcopy(raw), "normalized": normalized}
 
 
