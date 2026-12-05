@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,10 @@ CALENDAR_ID = (
 
 class ConnectionRequiredError(RuntimeError):
     """Raised when a live Calendar connection is requested but unavailable."""
+
+
+class OAuthApprovalRequiredError(ConnectionRequiredError):
+    """Raised when the first interactive OAuth consent has not completed."""
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,144 @@ class SyncResult:
 
 class CalendarReadSource(Protocol):
     def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]: ...
+
+
+class GoogleCalendarSource:
+    """Read one exact Google Calendar through the read-only Calendar API."""
+
+    SCOPES = ("https://www.googleapis.com/auth/calendar.readonly",)
+
+    def __init__(
+        self,
+        *,
+        credentials_path: Path | None = None,
+        token_path: Path | None = None,
+        target_name: str = "중계 일정 MVP 테스트",
+        time_min: str | None = None,
+        time_max: str | None = None,
+        timezone: str = "Asia/Seoul",
+        service: Any | None = None,
+    ) -> None:
+        self.credentials_path = credentials_path or Path(
+            os.getenv("GOOGLE_CALENDAR_CREDENTIALS_PATH", "backend/credentials.json")
+        )
+        self.token_path = token_path or Path(
+            os.getenv("GOOGLE_CALENDAR_TOKEN_PATH", "backend/token.json")
+        )
+        self.target_name = target_name
+        self.time_min = time_min or os.getenv("GOOGLE_CALENDAR_TIME_MIN")
+        self.time_max = time_max or os.getenv("GOOGLE_CALENDAR_TIME_MAX")
+        self.timezone = timezone
+        self._service = service
+        self.next_sync_token: str | None = None
+        self.sync_token: str | None = None
+        self.page_counts: list[int] = []
+
+    @property
+    def service(self) -> Any:
+        if self._service is None:
+            self._service = self._authorize()
+        return self._service
+
+    def _authorize(self) -> Any:
+        if not self.credentials_path.is_file():
+            raise ConnectionRequiredError("connection-required: OAuth credentials are unavailable")
+        try:
+            from google.auth.transport.requests import Request
+            from google.oauth2.credentials import Credentials
+            from google_auth_oauthlib.flow import InstalledAppFlow  # type: ignore[import-untyped]
+            from googleapiclient.discovery import build  # type: ignore[import-untyped]
+        except ImportError as exc:
+            raise ConnectionRequiredError(
+                "connection-required: Google Calendar dependencies are unavailable"
+            ) from exc
+
+        credentials = None
+        if self.token_path.is_file():
+            credentials = Credentials.from_authorized_user_file(str(self.token_path), self.SCOPES)
+        if credentials and credentials.expired and credentials.refresh_token:
+            credentials.refresh(Request())
+        if not credentials or not credentials.valid:
+            flow = InstalledAppFlow.from_client_secrets_file(
+                str(self.credentials_path), self.SCOPES
+            )
+            try:
+                credentials = flow.run_local_server(port=0)
+            except Exception as exc:
+                raise OAuthApprovalRequiredError(
+                    "oauth-approval-required: complete the browser consent flow"
+                ) from exc
+            self.token_path.parent.mkdir(parents=True, exist_ok=True)
+            self.token_path.write_text(credentials.to_json(), encoding="utf-8")
+        return build("calendar", "v3", credentials=credentials, cache_discovery=False)
+
+    def _resolve_calendar(self, requested_id: str) -> str:
+        matches: list[str] = []
+        page_token: str | None = None
+        while True:
+            params: dict[str, Any] = {"maxResults": 250, "showHidden": False}
+            if page_token:
+                params["pageToken"] = page_token
+            response = self.service.calendarList().list(**params).execute()
+            for calendar in response.get("items", []):
+                if calendar.get("summary") == self.target_name:
+                    calendar_id = calendar.get("id")
+                    if isinstance(calendar_id, str):
+                        matches.append(calendar_id)
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                break
+        if not matches:
+            raise ValueError(f"exact calendar not found: {self.target_name}")
+        if len(matches) != 1:
+            raise ValueError(f"ambiguous exact calendar name: {self.target_name}")
+        if matches[0] != requested_id:
+            raise ValueError("resolved calendar is not the configured test calendar")
+        return matches[0]
+
+    def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]:
+        self._resolve_calendar(calendar_id)
+        events: list[dict[str, Any]] = []
+        self.page_counts = []
+        self.next_sync_token = None
+        page_token: str | None = None
+        while True:
+            params: dict[str, Any] = {
+                "calendarId": calendar_id,
+                "maxResults": 2500,
+                "singleEvents": True,
+                "showDeleted": False,
+                "timeZone": self.timezone,
+            }
+            if self.sync_token:
+                params["syncToken"] = self.sync_token
+            else:
+                params.update({"orderBy": "startTime"})
+                if self.time_min:
+                    params["timeMin"] = self.time_min
+                if self.time_max:
+                    params["timeMax"] = self.time_max
+            if page_token:
+                params["pageToken"] = page_token
+            try:
+                response = self.service.events().list(**params).execute()
+            except Exception as exc:
+                if "410" in str(exc):
+                    raise ValueError("sync token invalid; bounded resync required") from exc
+                raise
+            page_events = response.get("items", [])
+            if not isinstance(page_events, list) or any(
+                not isinstance(item, dict) for item in page_events
+            ):
+                raise ValueError("Google Calendar returned invalid event data")
+            events.extend(page_events)
+            self.page_counts.append(len(page_events))
+            page_token = response.get("nextPageToken")
+            if not page_token:
+                token = response.get("nextSyncToken")
+                self.next_sync_token = token if isinstance(token, str) else None
+                break
+        return copy.deepcopy(events)
 
 
 class SyncStore(Protocol):
@@ -181,21 +324,22 @@ class SyncService:
         self.mode = mode
 
     def sync(self, calendar_id: str = CALENDAR_ID) -> SyncResult:
-        if self.mode == "live":
-            raise ConnectionRequiredError(
-                "connection-required: OAuth read-only Calendar credentials are unavailable"
-            )
         if calendar_id != CALENDAR_ID:
             raise ValueError("only the exact test calendar is allowed")
+        if self.mode == "live" and isinstance(self.source, GoogleCalendarSource):
+            if self.store.has_snapshot() and self.source.sync_token is None:
+                self.source.sync_token = self.store.load().next_sync_token
         events = self.source.fetch_events(calendar_id)
         event_ids = validate_events(events)
         synced_at = datetime.now(UTC).isoformat()
+        next_sync_token = getattr(self.source, "next_sync_token", None)
         snapshot = SyncSnapshot(
             calendar_id=calendar_id,
             mode=self.mode,
             events=events,
             event_ids=event_ids,
             synced_at=synced_at,
+            next_sync_token=next_sync_token,
         )
         self.store.save(snapshot)
         return SyncResult(
@@ -204,7 +348,7 @@ class SyncService:
             snapshot.count,
             event_ids,
             synced_at,
-            None,
+            next_sync_token,
             snapshot.limitations,
         )
 

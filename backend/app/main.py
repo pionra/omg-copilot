@@ -10,6 +10,7 @@ from .sync import (
     CALENDAR_ID,
     ConnectionRequiredError,
     FixtureCalendarSource,
+    GoogleCalendarSource,
     MemorySyncStore,
     SyncService,
 )
@@ -31,13 +32,22 @@ def health() -> dict[str, str]:
 
 @app.post("/sync")
 def sync_calendar(request: SyncRequest) -> dict[str, object]:
-    """Run the explicit fixture seam; live mode fails closed until OAuth exists."""
-    source = FixtureCalendarSource(_FIXTURE_PATH)
+    """Run either the explicit fixture seam or the read-only OAuth source."""
+    source = (
+        FixtureCalendarSource(_FIXTURE_PATH)
+        if request.mode == "fixture"
+        else GoogleCalendarSource()
+    )
     service = SyncService(source, _sync_store, mode=request.mode)
     try:
         result = service.sync(CALENDAR_ID)
     except ConnectionRequiredError as exc:
-        raise HTTPException(status_code=503, detail="connection-required") from exc
+        detail = (
+            "oauth-approval-required"
+            if "oauth-approval-required" in str(exc)
+            else "connection-required"
+        )
+        raise HTTPException(status_code=503, detail=detail) from exc
     return {
         "status": result.status,
         "mode": result.mode,
@@ -48,6 +58,7 @@ def sync_calendar(request: SyncRequest) -> dict[str, object]:
         "next_sync_token": result.next_sync_token,
         "limitations": result.limitations,
         "source_writes": 0,
+        "page_counts": getattr(source, "page_counts", []),
     }
 
 

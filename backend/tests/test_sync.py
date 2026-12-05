@@ -4,10 +4,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import app.main as main_module
 from app.main import app
 from app.sync import (
+    CALENDAR_ID,
+    ConnectionRequiredError,
     FileSyncStore,
     FixtureCalendarSource,
+    GoogleCalendarSource,
     MemorySyncStore,
     SyncService,
     validate_events,
@@ -84,8 +88,134 @@ def test_fixture_sync_api_returns_read_only_sync_result() -> None:
     assert len(snapshot.json()["parser_inputs"]) == 2000
 
 
-def test_live_sync_api_is_connection_required_without_fallback() -> None:
+def test_live_sync_api_is_connection_required_without_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class UnavailableSource:
+        def __init__(self) -> None:
+            pass
+
+        def fetch_events(self, calendar_id: str) -> list[dict[str, object]]:
+            raise ConnectionRequiredError("connection-required")
+
+    monkeypatch.setattr(main_module, "GoogleCalendarSource", UnavailableSource)
     response = TestClient(app).post("/sync", json={"mode": "live"})
 
     assert response.status_code == 503
     assert response.json()["detail"] == "connection-required"
+
+
+class _FakeRequest:
+    def __init__(self, response: dict[str, object]) -> None:
+        self.response = response
+
+    def execute(self) -> dict[str, object]:
+        return self.response
+
+
+class _FakeCalendarList:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def list(self, **kwargs: object) -> _FakeRequest:
+        self.calls.append(kwargs)
+        page_token = kwargs.get("pageToken")
+        if page_token is None:
+            return _FakeRequest({
+                "items": [{"id": "other", "summary": "다른 캘린더"}],
+                "nextPageToken": "calendar-page-2",
+            })
+        return _FakeRequest({
+            "items": [{"id": CALENDAR_ID, "summary": "중계 일정 MVP 테스트"}],
+        })
+
+
+class _FakeEvents:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def list(self, **kwargs: object) -> _FakeRequest:
+        self.calls.append(kwargs)
+        if kwargs.get("pageToken") is None:
+            return _FakeRequest({
+                "items": [{"id": "live-1"}],
+                "nextPageToken": "events-page-2",
+                "nextSyncToken": "should-not-be-used-before-final-page",
+            })
+        return _FakeRequest({
+            "items": [{"id": "live-2"}],
+            "nextSyncToken": "sync-123",
+        })
+
+
+class _FakeCalendarService:
+    def __init__(self) -> None:
+        self.calendar_list = _FakeCalendarList()
+        self.events_api = _FakeEvents()
+
+    def calendarList(self) -> _FakeCalendarList:
+        return self.calendar_list
+
+    def events(self) -> _FakeEvents:
+        return self.events_api
+
+
+def test_google_source_selects_exact_calendar_and_reads_all_pages() -> None:
+    fake = _FakeCalendarService()
+    source = GoogleCalendarSource(
+        service=fake,
+        target_name="중계 일정 MVP 테스트",
+        time_min="2026-11-01T00:00:00+09:00",
+        time_max="2026-12-01T00:00:00+09:00",
+        timezone="Asia/Seoul",
+    )
+
+    events = source.fetch_events(CALENDAR_ID)
+
+    assert [event["id"] for event in events] == ["live-1", "live-2"]
+    assert source.next_sync_token == "sync-123"
+    assert source.page_counts == [1, 1]
+    assert len(fake.calendar_list.calls) == 2
+    assert len(fake.events_api.calls) == 2
+    first_call = fake.events_api.calls[0]
+    assert first_call["calendarId"] == CALENDAR_ID
+    assert first_call["singleEvents"] is True
+    assert first_call["showDeleted"] is False
+    assert first_call["orderBy"] == "startTime"
+    assert first_call["timeMin"] == "2026-11-01T00:00:00+09:00"
+    assert first_call["timeMax"] == "2026-12-01T00:00:00+09:00"
+    assert first_call["maxResults"] == 2500
+
+
+def test_live_sync_uses_source_and_read_back_without_writes(tmp_path: Path) -> None:
+    fake = _FakeCalendarService()
+    source = GoogleCalendarSource(service=fake, target_name="중계 일정 MVP 테스트")
+    store = FileSyncStore(tmp_path / "live-sync.json")
+
+    result = SyncService(source, store, mode="live").sync(CALENDAR_ID)
+    loaded = store.load()
+
+    assert result.mode == "live"
+    assert result.count == 2
+    assert result.next_sync_token == "sync-123"
+    assert loaded.event_ids == {"live-1", "live-2"}
+    assert loaded.limitations == []
+    assert not any(hasattr(fake.events_api, name) for name in ("insert", "update", "delete"))
+
+
+def test_google_source_rejects_ambiguous_exact_calendar_name() -> None:
+    fake = _FakeCalendarService()
+    setattr(
+        fake.calendar_list,
+        "list",
+        lambda **kwargs: _FakeRequest({
+            "items": [
+                {"id": "one", "summary": "중계 일정 MVP 테스트"},
+                {"id": "two", "summary": "중계 일정 MVP 테스트"},
+            ],
+        }),
+    )
+    source = GoogleCalendarSource(service=fake, target_name="중계 일정 MVP 테스트")
+
+    with pytest.raises(ValueError, match="ambiguous"):
+        source.fetch_events("one")
