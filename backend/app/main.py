@@ -257,7 +257,10 @@ def close_settlement(
     if not authenticated:
         raise HTTPException(status_code=401, detail="settlement authentication required")
     with SessionLocal.begin() as session:
-        result = close_period(session, period_month, payload.items)
+        try:
+            result = close_period(session, period_month, payload.items)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         if payload.items:
             first_event = str(payload.items[0].get("event_id", "settlement"))
             _runtime_graph.invoke({

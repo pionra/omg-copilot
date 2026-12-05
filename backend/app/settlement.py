@@ -72,6 +72,11 @@ def close_period(
 ) -> dict[str, Any]:
     """Persist the exact calculation snapshot before marking a month closed."""
     calculation = calculate_settlement(period_month, items)
+    for line in calculation["lines"]:
+        has_person = bool(line.get("person_id"))
+        has_vendor = bool(line.get("vendor_id"))
+        if has_person == has_vendor:
+            raise ValueError("each settlement line requires exactly one person_id or vendor_id")
     period = session.query(SettlementPeriod).filter_by(period_month=period_month).one_or_none()
     if period is None:
         period = SettlementPeriod(period_month=period_month, status="draft")

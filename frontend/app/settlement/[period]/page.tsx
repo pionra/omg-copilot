@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-type Line = { person?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string };
+type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string };
 type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[] };
 type Period = { period_month: string; status: string; snapshot: Snapshot | null };
 
@@ -14,7 +14,7 @@ export default function SettlementPage({ params }: { params: { period: string } 
   const [password, setPassword] = useState("");
   const [authenticated, setAuthenticated] = useState(false);
   const [data, setData] = useState<Period | null>(null);
-  const [items, setItems] = useState("[]");
+  const [items, setItems] = useState('[{"event_id":"<calendar_event_id>","version_id":"<event_version_id>","version_number":1,"person_id":"<person_id>","amount":0,"kind":"freelance_labor"}]');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -68,5 +68,5 @@ export default function SettlementPage({ params }: { params: { period: string } 
 
 function SettlementSummary({ snapshot }: { snapshot: Snapshot }) {
   const people = Object.entries(snapshot.by_person ?? {});
-  return <section aria-label="정산 결과"><div className="settlement-metrics"><div><span>총 정산액</span><strong>{won(snapshot.total_amount_manwon)}</strong></div><div><span>세금</span><strong>0만원</strong><small>세금 미계산</small></div><div><span>확인 필요</span><strong>{(snapshot.lines ?? []).length}건</strong></div></div><section className="settlement-card"><h2>사람별 합계</h2>{people.length ? <div className="people-list">{people.map(([person, amount]) => <div className="person-row" key={person}><strong>{person}</strong><span>{won(amount)}</span></div>)}</div> : <p className="muted">정산 대상이 없습니다.</p>}</section><section className="settlement-card"><h2>정산 내역</h2>{(snapshot.lines ?? []).length ? <div className="line-list">{snapshot.lines?.map((line, index) => <div className="line-row" key={`${line.event_id}-${line.person}-${index}`}><div><strong>{line.person ?? "미지정"}</strong><small>{line.event_id ?? "이벤트 없음"} · {line.kind ?? "기타"}</small></div><span>{won(line.amount_manwon)} · v{line.version_number ?? "-"}</span></div>)}</div> : <p className="muted">내역이 없습니다.</p>}</section></section>;
+  return <section aria-label="정산 결과"><div className="settlement-metrics"><div><span>총 정산액</span><strong>{won(snapshot.total_amount_manwon)}</strong></div><div><span>세금</span><strong>0만원</strong><small>세금 미계산</small></div><div><span>확인 필요</span><strong>{(snapshot.lines ?? []).length}건</strong></div></div><section className="settlement-card"><h2>사람별 합계</h2>{people.length ? <div className="people-list">{people.map(([person, amount]) => <div className="person-row" key={person}><strong>{person}</strong><span>{won(amount)}</span></div>)}</div> : <p className="muted">정산 대상이 없습니다.</p>}</section><section className="settlement-card"><h2>정산 내역</h2>{(snapshot.lines ?? []).length ? <div className="line-list">{snapshot.lines?.map((line, index) => <div className="line-row" key={`${line.event_id}-${line.person_id ?? line.vendor_id}-${index}`}><div><strong>{line.person ?? line.person_id ?? line.vendor_id ?? "미지정"}</strong><small>{line.event_id ?? "이벤트 없음"} · {line.kind ?? "기타"}</small></div><span>{won(line.amount_manwon)} · v{line.version_number ?? "-"}</span></div>)}</div> : <p className="muted">내역이 없습니다.</p>}</section></section>;
 }

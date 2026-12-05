@@ -57,6 +57,18 @@ def test_close_period_persists_snapshot_and_event_versions(tmp_path):
         assert line.amount_manwon == 300
 
 
+def test_close_period_rejects_display_name_without_payee_id(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'settlement.sqlite'}")
+    upgrade(engine)
+    Session = sessionmaker(bind=engine)
+    with pytest.raises(ValueError, match="person_id or vendor_id"):
+        with Session.begin() as session:
+            close_period(session, "2026-11", [{
+                "event_id": "ce1", "version_id": "v1", "person": "선겸",
+                "amount": 300, "kind": "freelance_labor",
+            }])
+
+
 def test_settlement_password_is_server_side(monkeypatch):
     monkeypatch.setenv("SETTLEMENT_PASSWORD", "correct")
     assert verify_settlement_password("correct") is True
