@@ -89,10 +89,19 @@ def review_event(parsed: dict[str, Any]) -> dict[str, Any]:
         ),
     ])
     td = normalized.get("td") or []
-    stage2 = _stage(2, [("TD", "filled" if td else "missing", f"TD: {td}" if td else None)])
+    td_evidence = None
+    if td:
+        td_evidence = f"TD: {td}"
+        if any(isinstance(item, dict) and item.get("inferred") for item in td):
+            td_evidence = f"TD 추론: {td}"
+    stage2 = _stage(2, [("TD", "filled" if td else "missing", td_evidence)])
 
-    director_status = "filled" if normalized.get("pay") else "missing"
-    director_evidence = f"외주 감독: {normalized.get('pay')}" if normalized.get("pay") else None
+    labor_pay = [
+        item for item in normalized.get("pay", [])
+        if isinstance(item, dict) and item.get("kind") == "인건비"
+    ]
+    director_status = "filled" if labor_pay else "missing"
+    director_evidence = f"외주 감독: {labor_pay}" if labor_pay else None
     if normalized.get("overseas") or normalized.get("vendor"):
         director_status, director_evidence = "filled", "외주 감독 예외: 해외/업체 단위 일정"
     else:

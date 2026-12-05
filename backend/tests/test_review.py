@@ -63,3 +63,35 @@ def test_review_exempts_overseas_and_vendor_from_external_director_requirement()
         result = review_event({"raw": {"summary": "공연-광", "start": {"date": "2026-11-07"}},
                                "normalized": normalized})
         assert not any(item["item"] == "외주 감독" for item in result["missing"])
+
+
+def test_equipment_only_pay_does_not_fill_external_director_requirement() -> None:
+    parsed = {
+        "raw": {"summary": "공연-광", "location": "TK3대(315)", "start": {"date": "2026-11-07"}},
+        "normalized": {
+            "category": "중계", "pm": "광", "td": [],
+            "pay": [{"name": "TK3대", "amount": 315, "kind": "장비비"}],
+            "quote": 100, "overseas": False, "vendor": [],
+        },
+    }
+
+    result = review_event(parsed)
+
+    assert any(item["item"] == "외주 감독" for item in result["missing"])
+
+
+def test_parser_infers_td_for_approved_pm_when_location_has_no_td() -> None:
+    from app.parser import CalendarParser
+
+    parsed = CalendarParser().parse({
+        "raw": {
+            "summary": "공연-추",
+            "location": "대희(60)",
+            "start": {"date": "2026-11-07"},
+        }
+    })
+
+    assert parsed["normalized"]["td"] == [{"name": "추", "fee": None, "inferred": True}]
+    stage2 = parsed["normalized"]["review"]["stages"][1]
+    assert stage2["status"] == "filled"
+    assert any("TD 추론" in evidence for evidence in stage2["evidence"])

@@ -237,6 +237,16 @@ class CalendarParser:
             "quote": _quote(raw),
             "flags": [*flags, *location_flags],
         }
+        if (
+            normalized["category"] == "중계"
+            and not normalized["td"]
+            and normalized["pm"] in {"추", "쩐", "종경"}
+        ):
+            normalized["td"] = [{
+                "name": normalized["pm"],
+                "fee": None,
+                "inferred": True,
+            }]
         normalized["unpaid_directors"] = [
             value.removeprefix("미지급 감독: ")
             for value in normalized["flags"]
