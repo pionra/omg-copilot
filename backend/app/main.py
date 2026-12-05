@@ -101,12 +101,17 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="OMG 중계 일정·정산 코파일럿", version="0.1.0", lifespan=lifespan)
 
 _cors_origins = [
-    origin.strip() for origin in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",") if origin.strip()
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOW_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3002,http://127.0.0.1:3002",
+    ).split(",")
+    if origin.strip()
 ]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
