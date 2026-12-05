@@ -5,13 +5,14 @@ an empty database and records the revision for future migrations.
 """
 from sqlalchemy import Engine, inspect, text
 
-from .models import Base
+from .models import Base, ConfirmationQueueItem
 
 REVISION = "0001_initial"
 
 
 def upgrade(engine: Engine) -> None:
     Base.metadata.create_all(engine)
+    Base.metadata.tables[ConfirmationQueueItem.__tablename__].create(engine, checkfirst=True)
     # create_all does not alter an existing SQLite database. Keep the local
     # demo DB usable when a new approved snapshot column is introduced.
     columns = {column["name"] for column in inspect(engine).get_columns("settlement_periods")}

@@ -1,4 +1,5 @@
 """LangGraph runtime for calendar-change processing."""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -31,6 +32,7 @@ class GraphState(TypedDict, total=False):
     settlement_month: str
     settlement_items: list[dict[str, Any]]
     settlement_result: dict[str, Any]
+    confirmation_request: bool
 
 
 def _event_id(state: GraphState) -> str:
@@ -38,24 +40,29 @@ def _event_id(state: GraphState) -> str:
 
 
 def _log(
-    state: GraphState, name: str, input_summary: dict[str, Any], output: dict[str, Any],
+    state: GraphState,
+    name: str,
+    input_summary: dict[str, Any],
+    output: dict[str, Any],
     event_version_id: str | None = None,
 ) -> None:
     session = state.get("session")
     if session is None:
         return
     now = datetime.now(UTC)
-    session.add(AgentRun(
-        agent_name=name,
-        trigger_type=state.get("trigger_type", "calendar_sync"),
-        calendar_event_id=_event_id(state),
-        event_version_id=event_version_id,
-        status="success",
-        started_at=now,
-        finished_at=now,
-        input_summary=input_summary,
-        output_summary=output,
-    ))
+    session.add(
+        AgentRun(
+            agent_name=name,
+            trigger_type=state.get("trigger_type", "calendar_sync"),
+            calendar_event_id=_event_id(state),
+            event_version_id=event_version_id,
+            status="success",
+            started_at=now,
+            finished_at=now,
+            input_summary=input_summary,
+            output_summary=output,
+        )
+    )
     session.flush()
 
 
@@ -64,10 +71,15 @@ def _orchestrator(state: GraphState) -> GraphState:
     private = event.get("extendedProperties", {}).get("private", {})
     marked = isinstance(private, dict) and bool(private.get("omg_app_version"))
     if marked:
-        _log(state, "orchestrator", {"event_id": _event_id(state)}, {
-            "decision": "version_only",
-            "app_version": private.get("omg_app_version"),
-        })
+        _log(
+            state,
+            "orchestrator",
+            {"event_id": _event_id(state)},
+            {
+                "decision": "version_only",
+                "app_version": private.get("omg_app_version"),
+            },
+        )
         return {**state, "skipped": True, "nodes": ["orchestrator"]}
     _log(state, "orchestrator", {"event_id": _event_id(state)}, {"decision": "process"})
     return {**state, "nodes": ["orchestrator"]}
@@ -88,9 +100,15 @@ def _parse(state: GraphState) -> GraphState:
 def _review(state: GraphState) -> GraphState:
     parsed = state["parsed"]
     result = review_event(cast(dict[str, Any], parsed))
-    _log(state, "review_supplement", {
-        "event_id": _event_id(state), "normalized_fields": list(parsed["normalized"]),
-    }, {"decision": result["status"], "missing_count": len(result["missing"])})
+    _log(
+        state,
+        "review_supplement",
+        {
+            "event_id": _event_id(state),
+            "normalized_fields": list(parsed["normalized"]),
+        },
+        {"decision": result["status"], "missing_count": len(result["missing"])},
+    )
     return {**state, "review": result, "nodes": [*state.get("nodes", []), "review_supplement"]}
 
 
@@ -121,6 +139,8 @@ def _send_supplement(state: GraphState) -> GraphState:
 
 
 def _route(state: GraphState) -> str:
+    if state.get("confirmation_request"):
+        return "confirmation_writeback"
     if state.get("settlement_request"):
         return "settlement"
     if state.get("skipped"):
@@ -135,11 +155,26 @@ def _settlement(state: GraphState) -> GraphState:
         state,
         "settlement",
         {"event_id": _event_id(state), "item_count": len(items)},
-        {"decision": "calculated", "total_amount_manwon": result["total_amount_manwon"],
-         "tax_calculated": result["tax_calculated"]},
+        {
+            "decision": "calculated",
+            "total_amount_manwon": result["total_amount_manwon"],
+            "tax_calculated": result["tax_calculated"],
+        },
         str(items[0].get("version_id")) if items and items[0].get("version_id") else None,
     )
     return {**state, "settlement_result": result, "nodes": [*state.get("nodes", []), "settlement"]}
+
+
+def _confirmation_writeback(state: GraphState) -> GraphState:
+    """Record the M4 processing step; the service performs the guarded write."""
+    _log(
+        state,
+        "confirmation_writeback",
+        {"event_id": _event_id(state), "queue_id": state.get("queue_id", "")},
+        {"decision": "approved_writeback"},
+        cast(str | None, state.get("event_version_id")),
+    )
+    return {**state, "nodes": [*state.get("nodes", []), "confirmation_writeback"]}
 
 
 def _after_review(state: GraphState) -> str:
@@ -154,11 +189,20 @@ class RuntimeGraph:
         graph.add_node("review", _review)
         graph.add_node("send", _send_supplement)
         graph.add_node("settlement", _settlement)
+        graph.add_node("confirmation_writeback", _confirmation_writeback)
         graph.add_edge(START, "orchestrator")
         graph.add_conditional_edges(
-            "orchestrator", _route, {"parse": "parse", "settlement": "settlement", "done": END}
+            "orchestrator",
+            _route,
+            {
+                "parse": "parse",
+                "settlement": "settlement",
+                "confirmation_writeback": "confirmation_writeback",
+                "done": END,
+            },
         )
         graph.add_edge("settlement", END)
+        graph.add_edge("confirmation_writeback", END)
         graph.add_edge("parse", "review")
         graph.add_conditional_edges("review", _after_review, {"send": "send", "done": END})
         graph.add_edge("send", END)

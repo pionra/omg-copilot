@@ -20,6 +20,7 @@ from .mail import (
     allowlist_from_environment,
 )
 from .migrations import upgrade
+from .models import CalendarEvent, ConfirmationQueueItem, EventVersion
 from .parser import CalendarParser
 from .settlement import close_period, settlement_token, verify_settlement_password
 from .supplements import approve as approve_supplement
@@ -33,6 +34,13 @@ from .sync import (
     MemorySyncStore,
     SyncPoller,
     SyncService,
+)
+from .writeback import (
+    CalendarWritebackService,
+    CalendarWriter,
+    ConfirmationQueue,
+    GoogleCalendarWriter,
+    InMemoryCalendarWriter,
 )
 
 
@@ -161,6 +169,18 @@ class SettlementCloseRequest(BaseModel):
     items: list[dict[str, object]]
 
 
+class ConfirmationQueueRequest(BaseModel):
+    event_id: str
+    version_id: str
+    changes: dict[str, object]
+    reason: str
+
+
+class ConfirmationApprovalRequest(BaseModel):
+    admin_password: str
+    approved_by: str = "demo user"
+
+
 def _settlement_authenticated(request: object) -> bool:
     # Starlette's Request is intentionally duck-typed to keep this helper small.
     cookies = getattr(request, "cookies", {})
@@ -233,6 +253,7 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
     from sqlalchemy import select
 
     from .models import SettlementPeriod
+
     with SessionLocal() as session:
         period = session.scalar(
             select(SettlementPeriod).where(SettlementPeriod.period_month == period_month)
@@ -263,17 +284,104 @@ def close_settlement(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if payload.items:
             first_event = str(payload.items[0].get("event_id", "settlement"))
-            _runtime_graph.invoke({
-                "event": {"id": first_event}, "session": session,
-                "trigger_type": "settlement_close", "settlement_request": True,
-                "settlement_month": period_month, "settlement_items": payload.items,
-            })
+            _runtime_graph.invoke(
+                {
+                    "event": {"id": first_event},
+                    "session": session,
+                    "trigger_type": "settlement_close",
+                    "settlement_request": True,
+                    "settlement_month": period_month,
+                    "settlement_items": payload.items,
+                }
+            )
         return result
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "database": "ok" if database_is_reachable() else "error"}
+
+
+def _queue_payload(item: ConfirmationQueueItem) -> dict[str, object]:
+    return {
+        "id": item.id,
+        "event_id": item.calendar_event_id,
+        "version_id": item.source_version_id,
+        "changes": item.proposed_changes,
+        "reason": item.reason,
+        "status": item.status,
+        "attempt_count": item.attempt_count,
+        "error": item.error_message,
+    }
+
+
+@app.get("/confirmation-queue")
+def confirmation_queue() -> dict[str, object]:
+    with SessionLocal() as session:
+        items = ConfirmationQueue(session).list_pending()
+        return {
+            "status": "success",
+            "count": len(items),
+            "items": [_queue_payload(item) for item in items],
+        }
+
+
+@app.post("/confirmation-queue", status_code=201)
+def create_confirmation_queue(payload: ConfirmationQueueRequest) -> dict[str, object]:
+    with SessionLocal.begin() as session:
+        if (
+            session.get(CalendarEvent, payload.event_id) is None
+            or session.get(EventVersion, payload.version_id) is None
+        ):
+            raise HTTPException(status_code=404, detail="write-back source not found")
+        item = ConfirmationQueue(session).enqueue(
+            payload.event_id, payload.version_id, payload.changes, reason=payload.reason
+        )
+        return _queue_payload(item)
+
+
+@app.post("/confirmation-queue/{queue_id}/approve")
+def approve_confirmation_queue(
+    queue_id: str, payload: ConfirmationApprovalRequest
+) -> dict[str, object]:
+    with SessionLocal() as session:
+        item = session.get(ConfirmationQueueItem, queue_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="confirmation queue item not found")
+        event = session.get(CalendarEvent, item.calendar_event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="calendar event not found")
+        if os.getenv("CALENDAR_WRITE_MODE", "fixture") == "fixture":
+            writer: CalendarWriter = InMemoryCalendarWriter(
+                {
+                    event.google_event_id: {
+                        "id": event.google_event_id,
+                        "summary": event.raw_title or "",
+                        "location": event.raw_location or "",
+                        "description": event.raw_description or "",
+                        "etag": event.google_etag,
+                    }
+                }
+            )
+        else:
+            writer = GoogleCalendarWriter(GoogleCalendarSource().service, CALENDAR_ID)
+        try:
+            result = CalendarWritebackService(session, writer).approve(
+                queue_id, admin_password=payload.admin_password, approved_by=payload.approved_by
+            )
+        except PermissionError as exc:
+            raise HTTPException(
+                status_code=403, detail="administrator authentication failed"
+            ) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {
+            "status": result.status,
+            "queue_id": result.queue_id,
+            "version_number": result.version_number,
+            "edit_id": result.edit_id,
+            "attempt_count": result.attempt_count,
+        }
 
 
 @app.post("/supplement/links", status_code=201)

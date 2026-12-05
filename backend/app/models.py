@@ -46,6 +46,7 @@ PERSON_TYPES = ("pm", "td", "freelancer", "internal", "vendor_contact", "directo
 VENDOR_KINDS = ("primary", "emergency")
 REQUEST_STAGES = ("intake", "td_assignment", "operations", "technical", "change_management")
 REQUEST_STATUSES = ("open", "sent", "responded", "approved", "dismissed")
+CONFIRMATION_STATUSES = ("pending", "approved", "rejected", "write_failed", "written")
 SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
 LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
 AGENT_NAMES = (
@@ -58,6 +59,7 @@ AGENT_NAMES = (
     "director_assignment",
     "settlement",
     "input_assistant",
+    "confirmation_writeback",
 )
 PARSE_STATUSES = ("pending", "success", "failed")
 DELIVERY_STATUSES = ("pending", "sent", "blocked", "failed")
@@ -316,6 +318,28 @@ class NotificationDelivery(TimestampMixin, Base):
     delivery_status: Mapped[str] = mapped_column(String(30))
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+
+
+class ConfirmationQueueItem(TimestampMixin, UpdatedTimestampMixin, Base):
+    """Human approval gate for proposed calendar changes."""
+    __tablename__ = "confirmation_queue_items"
+    __table_args__ = (
+        enum_check("status", CONFIRMATION_STATUSES, "ck_confirmation_queue_status"),
+        UniqueConstraint("calendar_event_id", "proposal_key"),
+        Index("ix_confirmation_queue_status_created", "status", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    calendar_event_id: Mapped[str] = mapped_column(ForeignKey("calendar_events.id"))
+    source_version_id: Mapped[str] = mapped_column(ForeignKey("event_versions.id"))
+    proposal_key: Mapped[str] = mapped_column(String(64))
+    proposed_changes: Mapped[dict[str, Any]] = mapped_column(JSON)
+    reason: Mapped[str] = mapped_column(String(2000))
+    status: Mapped[str] = mapped_column(String(30), default="pending")
+    approved_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edit_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(String(2000), nullable=True)
 
 
