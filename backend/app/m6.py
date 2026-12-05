@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import NotificationDelivery
@@ -55,15 +56,24 @@ class NotificationRouter:
             change, everyone, director_email=self.director_email
         )
         for recipient in notification.recipients:
-            self.session.add(
-                NotificationDelivery(
-                    calendar_event_id=notification.event_id or None,
-                    recipient_email=recipient,
-                    channel="email",
-                    subject=notification.subject,
-                    delivery_status="pending",
+            existing = self.session.scalar(
+                select(NotificationDelivery).where(
+                    NotificationDelivery.calendar_event_id == (notification.event_id or None),
+                    NotificationDelivery.recipient_email == recipient,
+                    NotificationDelivery.subject == notification.subject,
+                    NotificationDelivery.delivery_status == "pending",
                 )
             )
+            if existing is None:
+                self.session.add(
+                    NotificationDelivery(
+                        calendar_event_id=notification.event_id or None,
+                        recipient_email=recipient,
+                        channel="email",
+                        subject=notification.subject,
+                        delivery_status="pending",
+                    )
+                )
         self.session.flush()
         return notification
 

@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
 from .contracts import ParseOutput
+from .m6 import NotificationRouter
 from .mail import RecipientCandidate
 from .models import AgentRun
 from .parser import CalendarParser
@@ -34,6 +35,10 @@ class GraphState(TypedDict, total=False):
     settlement_result: dict[str, Any]
     confirmation_request: bool
     confirmation_outcome: str
+    change_notification: dict[str, Any]
+    notification_everyone: list[str]
+    notification_director_email: str
+    notification_result: Any
 
 
 def _event_id(state: GraphState) -> str:
@@ -140,6 +145,8 @@ def _send_supplement(state: GraphState) -> GraphState:
 
 
 def _route(state: GraphState) -> str:
+    if state.get("change_notification"):
+        return "change_notification"
     if state.get("confirmation_request"):
         return "confirmation_writeback"
     if state.get("settlement_request"):
@@ -147,6 +154,27 @@ def _route(state: GraphState) -> str:
     if state.get("skipped"):
         return "done"
     return "parse"
+
+
+def _change_notification(state: GraphState) -> GraphState:
+    """Route a calendar change and persist each notification target."""
+    change = state.get("change_notification", {})
+    router = NotificationRouter(
+        cast(Session, state.get("session")),
+        director_email=state.get("notification_director_email", ""),
+    )
+    notification = router.notify(change, state.get("notification_everyone", []))
+    _log(
+        state,
+        "change_notification",
+        {"event_id": notification.event_id, "change_type": notification.change_type},
+        {"decision": "queued", "recipient_count": len(notification.recipients)},
+    )
+    return {
+        **state,
+        "nodes": [*state.get("nodes", []), "change_notification"],
+        "notification_result": notification,
+    }
 
 
 def _settlement(state: GraphState) -> GraphState:
@@ -191,6 +219,7 @@ class RuntimeGraph:
         graph.add_node("send", _send_supplement)
         graph.add_node("settlement", _settlement)
         graph.add_node("confirmation_writeback", _confirmation_writeback)
+        graph.add_node("change_notification", _change_notification)
         graph.add_edge(START, "orchestrator")
         graph.add_conditional_edges(
             "orchestrator",
@@ -199,11 +228,13 @@ class RuntimeGraph:
                 "parse": "parse",
                 "settlement": "settlement",
                 "confirmation_writeback": "confirmation_writeback",
+                "change_notification": "change_notification",
                 "done": END,
             },
         )
         graph.add_edge("settlement", END)
         graph.add_edge("confirmation_writeback", END)
+        graph.add_edge("change_notification", END)
         graph.add_edge("parse", "review")
         graph.add_conditional_edges("review", _after_review, {"send": "send", "done": END})
         graph.add_edge("send", END)

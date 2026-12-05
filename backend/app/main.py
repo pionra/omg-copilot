@@ -142,15 +142,32 @@ _runtime_graph = build_graph()
 def _process_changed_event(event: dict[str, object]) -> None:
     """Dispatch one sync change without changing the sync adapter itself."""
     with SessionLocal() as session:
-        _runtime_graph.invoke(
-            {
-                "event": event,
-                "session": session,
-                "trigger_type": "calendar_sync",
-                "mail_service": _runtime_mail_service,
-                "mail_candidates": _mail_candidates(event),
-            }
-        )
+        state: dict[str, object] = {
+            "event": event,
+            "session": session,
+            "trigger_type": "calendar_sync",
+            "mail_service": _runtime_mail_service,
+            "mail_candidates": _mail_candidates(event),
+        }
+        change_type = event.get("change_type")
+        if change_type in {"director_changed", "cancelled", "changed"}:
+            state.update(
+                {
+                    "trigger_type": "change_notification",
+                    "change_notification": {
+                        "event_id": str(event.get("id", "")),
+                        "title": str(event.get("summary", "(제목 없음)")),
+                        "change_type": change_type,
+                    },
+                    "notification_everyone": [
+                        candidate.email for candidate in _mail_candidates(event)
+                    ],
+                    "notification_director_email": os.getenv(
+                        "MANGYU_DIRECTOR_EMAIL", "mangyu@example.com"
+                    ),
+                }
+            )
+        _runtime_graph.invoke(state)
         session.commit()
 
 
@@ -192,6 +209,14 @@ class ConfirmationApprovalRequest(BaseModel):
 class VoiceInputRequest(BaseModel):
     admin_password: str
     audio_text: str
+
+
+class ChangeNotificationRequest(BaseModel):
+    event_id: str
+    title: str = "(제목 없음)"
+    change_type: Literal["director_changed", "cancelled", "changed"]
+    recipients: list[str] = []
+    director_email: str | None = None
 
 
 def _settlement_authenticated(request: object) -> bool:
@@ -583,6 +608,33 @@ def read_agent_runs(event_id: str | None = None) -> dict[str, object]:
             "status": "success",
             "count": len(runs),
             "runs": [project_agent_run(run) for run in runs],
+        }
+
+
+@app.post("/notifications/change", status_code=201)
+def create_change_notification(payload: ChangeNotificationRequest) -> dict[str, object]:
+    """Execute the change-notification graph path and return its queued targets."""
+    with SessionLocal.begin() as session:
+        result = _runtime_graph.invoke(
+            {
+                "event": {"id": payload.event_id, "summary": payload.title},
+                "session": session,
+                "trigger_type": "change_notification",
+                "change_notification": payload.model_dump(),
+                "notification_everyone": payload.recipients,
+                "notification_director_email": payload.director_email
+                or os.getenv("MANGYU_DIRECTOR_EMAIL", "mangyu@example.com"),
+            }
+        )
+        notification = result.get("notification_result")
+        if notification is None:
+            raise HTTPException(status_code=500, detail="notification path did not run")
+        return {
+            "status": "queued",
+            "event_id": notification.event_id,
+            "change_type": notification.change_type,
+            "recipients": notification.recipients,
+            "subject": notification.subject,
         }
 
 

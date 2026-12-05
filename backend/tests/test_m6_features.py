@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
+from app.graph import build_graph
 from app.m6 import (
     NotificationRouter,
     VoiceInputService,
@@ -183,3 +184,54 @@ def test_agent_runs_api_projects_m3_m4_logs(monkeypatch):
         response = client.get("/agent-runs", params={"event_id": "api-event"})
     assert response.status_code == 200
     assert response.json()["runs"][0]["agent_name"] == "review_supplement"
+
+
+def test_graph_change_notification_trigger_persists_delivery_and_agent_run(tmp_path):
+    Session = _db(tmp_path)
+    with Session.begin() as session:
+        result = build_graph().invoke(
+            {
+                "event": {"id": "change-event", "summary": "공연"},
+                "session": session,
+                "trigger_type": "change_notification",
+                "change_notification": {
+                    "change_type": "director_changed",
+                    "event_id": "change-event",
+                    "title": "공연",
+                },
+                "notification_everyone": ["pm@example.com", "staff@example.com"],
+                "notification_director_email": "mangyu@example.com",
+            }
+        )
+        assert "change_notification" in result["nodes"]
+        deliveries = session.scalars(select(NotificationDelivery)).all()
+        assert [row.recipient_email for row in deliveries] == ["mangyu@example.com"]
+        runs = session.scalars(select(AgentRun)).all()
+        assert runs[-1].agent_name == "change_notification"
+
+
+def test_change_notification_api_triggers_and_reads_back_deliveries(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.db import SessionLocal
+    from app.main import app
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/notifications/change",
+            json={
+                "event_id": "api-notification-event-v2",
+                "title": "취소 공연",
+                "change_type": "cancelled",
+                "recipients": ["pm@example.com", "staff@example.com"],
+            },
+        )
+    assert response.status_code == 201
+    assert response.json()["recipients"] == ["pm@example.com", "staff@example.com"]
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(NotificationDelivery).where(
+                NotificationDelivery.calendar_event_id == "api-notification-event-v2"
+            )
+        ).all()
+        assert [row.recipient_email for row in rows] == ["pm@example.com", "staff@example.com"]
