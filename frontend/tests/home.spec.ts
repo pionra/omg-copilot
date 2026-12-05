@@ -44,6 +44,10 @@ test("opens detail, returns to board, and shows typed not-found guidance", async
 });
 
 test("keeps a direct not-found route from being replaced by an initial board load", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource:")) errors.push(message.text());
+  });
   await page.route("**/board/events", async route => {
     await new Promise(resolve => setTimeout(resolve, 250));
     await route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } });
@@ -51,4 +55,5 @@ test("keeps a direct not-found route from being replaced by an initial board loa
   await page.route("**/board/events/not-a-real-event", route => route.fulfill({ status: 404, json: { detail: "event not found", event_id: "not-a-real-event" } }));
   await page.goto("/events/not-a-real-event");
   await expect(page.locator(".notice[role=alert]")).toHaveText("이벤트를 찾을 수 없습니다: not-a-real-event");
+  expect(errors).toEqual([]);
 });

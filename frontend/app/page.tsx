@@ -15,7 +15,8 @@ function eventIdFromPath() {
 }
 
 export default function Home() {
-  const [detailId, setDetailId] = useState<string | null>(() => typeof window === "undefined" ? null : eventIdFromPath());
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
   const [detail, setDetail] = useState<EventDetail | null>(null);
   const [view, setView] = useState<"date" | "event">("date");
   const [category, setCategory] = useState<Category>("all");
@@ -27,6 +28,7 @@ export default function Home() {
   useEffect(() => {
     const syncPath = () => setDetailId(eventIdFromPath());
     syncPath();
+    setHydrated(true);
     window.addEventListener("popstate", syncPath);
     return () => window.removeEventListener("popstate", syncPath);
   }, []);
@@ -40,7 +42,7 @@ export default function Home() {
     return () => { active = false; };
   }, [detailId]);
   useEffect(() => {
-    if (detailId) return;
+    if (!hydrated || detailId) return;
     let active = true;
     const params = new URLSearchParams();
     if (category !== "all") params.set("category", category);
@@ -51,7 +53,7 @@ export default function Home() {
       .then(payload => { if (active) { setEvents(payload.events); setTotal(payload.total_count); setError(""); } })
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "일정 결과를 불러오지 못했습니다."); });
     return () => { active = false; };
-  }, [category, status, detailId]);
+  }, [category, status, detailId, hydrated]);
   const groups = useMemo(() => Object.entries(events.reduce<Record<string, EventRow[]>>((acc, event) => { (acc[event.date] ??= []).push(event); return acc; }, {})), [events]);
   const rows = view === "date" ? groups.flatMap(([date, entries]) => entries.map(event => ({ ...event, displayDate: date }))) : [...events].sort((a, b) => a.title.localeCompare(b.title, "ko"));
   const openDetail = (eventId: string) => { window.history.pushState({}, "", `/events/${encodeURIComponent(eventId)}`); setDetailId(eventId); };
