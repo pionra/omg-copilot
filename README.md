@@ -95,10 +95,15 @@ Oracle Cloud Free Tier의 Ubuntu 22.04 x86_64 VM(사용자 `ubuntu`)에 배포�
 # Mac에서 Oracle VM으로 최초 bootstrap만 먼저 복사·실행합니다.
 # 실제 주소와 저장소 URL은 운영자가 직접 설정하고 값 자체를 기록하지 않습니다.
 SERVER=ubuntu@<ORACLE_IP>
+REPO_URL=https://github.com/OWNER/REPOSITORY.git
 scp deploy/linux/bootstrap.sh "$SERVER:/tmp/omg-bootstrap.sh"
 ssh "$SERVER" 'sudo bash /tmp/omg-bootstrap.sh'
 
-# bootstrap이 만든 경로에 운영 비밀 파일을 복사합니다.
+# bootstrap은 빈 omg-live 디렉터리만 만들므로, 비밀 파일을 복사하기 전에
+# 공개 master를 clone합니다. clone 후에는 update-live.sh가 존재합니다.
+ssh "$SERVER" "sudo -u ubuntu git clone --branch master --single-branch \"$REPO_URL\" /home/ubuntu/omg-live"
+
+# bootstrap이 만든 경로와 master clone이 만든 경로에 운영 비밀 파일을 복사합니다.
 scp .env "$SERVER:/home/ubuntu/omg-live/.env"
 scp token.json "$SERVER:/home/ubuntu/omg-data/secrets/token.json"
 scp credentials.json "$SERVER:/home/ubuntu/omg-data/secrets/credentials.json"
