@@ -19,14 +19,38 @@ from urllib import request as url_request
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+ALLOWED_CHANGE_TYPES = (
+    "person_add", "person_remove", "person_replace", "td_assign", "date",
+    "equipment", "rental", "vehicle", "status_flag", "memo",
+)
+ALLOWED_FIELD_NAMES = (
+    "target_event_id", "person", "amount_manwon", "role", "td_name", "td_fee",
+    "setup_date", "show_date", "equipment", "rental", "vehicle",
+    "status_flag_action", "status_flag", "memo",
+)
+STATUS_FLAGS = ("-예정", "-취소예정", "-취소")
+
 
 class StructuredChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    change_type: str = Field(
-        pattern=r"^(person_add|person_remove|person_replace|date|equipment|rental|vehicle|status|memo)$"
-    )
+    change_type: str = Field(pattern="^(" + "|".join(ALLOWED_CHANGE_TYPES) + ")$")
     fields: dict[str, Any] = Field(default_factory=dict)
     confidence: dict[str, float] = Field(default_factory=dict)
+
+    @classmethod
+    def model_validate(cls, obj: Any, **kwargs: Any) -> "StructuredChange":
+        result = super().model_validate(obj, **kwargs)
+        unknown = set(result.fields) - set(ALLOWED_FIELD_NAMES)
+        unknown_confidence = set(result.confidence) - set(ALLOWED_FIELD_NAMES)
+        if unknown or unknown_confidence:
+            raise ValueError("structured input contains an unknown field")
+        action = result.fields.get("status_flag_action")
+        if action is not None and action not in {"add", "remove"}:
+            raise ValueError("status_flag_action must be add or remove")
+        flag = result.fields.get("status_flag")
+        if flag is not None and flag not in STATUS_FLAGS:
+            raise ValueError("status_flag is not approved")
+        return result
 
     @property
     def needs_confirmation(self) -> list[str]:
@@ -45,6 +69,19 @@ class ExtractionAdapter(Protocol):
 
 class SpeechAdapter(Protocol):
     def transcribe(self, audio: bytes, *, filename: str, model: str) -> str: ...
+
+
+class GeminiRequestError(RuntimeError):
+    """A provider error containing only a short, redacted diagnostic."""
+
+    def __init__(self, status_code: int, body: str) -> None:
+        self.status_code = status_code
+        self.body = re.sub(
+            r"(?i)(api[_ -]?key|authorization|bearer|token)\s*[:=]\s*[^,\s]+",
+            r"\1=[REDACTED]",
+            body,
+        )
+        super().__init__(f"Gemini {status_code}")
 
 
 class OpenAIExtractionAdapter:
@@ -96,9 +133,22 @@ def provider_from_environment() -> str:
 _GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
     "type": "OBJECT",
     "properties": {
-        "change_type": {"type": "STRING"},
-        "fields": {"type": "OBJECT"},
-        "confidence": {"type": "OBJECT", "additionalProperties": {"type": "NUMBER"}},
+        "change_type": {"type": "STRING", "enum": list(ALLOWED_CHANGE_TYPES)},
+        "fields": {
+            "type": "OBJECT",
+            "properties": {
+                name: {
+                    "type": "NUMBER" if name in {"amount_manwon", "td_fee"} else "STRING",
+                    **({"enum": ["add", "remove"]} if name == "status_flag_action" else {}),
+                    **({"enum": list(STATUS_FLAGS)} if name == "status_flag" else {}),
+                }
+                for name in ALLOWED_FIELD_NAMES
+            },
+        },
+        "confidence": {
+            "type": "OBJECT",
+            "properties": {name: {"type": "NUMBER"} for name in ALLOWED_FIELD_NAMES},
+        },
     },
     "required": ["change_type", "fields", "confidence"],
 }
@@ -119,6 +169,9 @@ def _gemini_generate(payload: dict[str, Any], *, api_key: str, model: str) -> di
     try:
         with url_request.urlopen(request, timeout=30) as response:
             value = json.loads(response.read().decode("utf-8"))
+    except url_error.HTTPError as exc:
+        body = exc.read(1024).decode("utf-8", errors="replace")
+        raise GeminiRequestError(exc.code, body[:500]) from exc
     except (OSError, url_error.URLError, json.JSONDecodeError) as exc:
         raise RuntimeError("Gemini request failed") from exc
     if not isinstance(value, dict):
@@ -155,7 +208,21 @@ class GeminiAdapter:
         }
 
     def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
-        prompt = f"후보 일정: {candidates}\n입력: {text}\n구조화 변경만 JSON으로 반환하세요."
+        prompt = f"""후보 일정: {candidates}
+입력: {text}
+SPEC 4·5장 규칙: 원문 제목·위치·설명은 보존하고 바뀌는 부분만 제안한다. 위치는 TD-외주-내부 구조이며
+제목 상태 플래그는 -예정/-취소예정/-취소 중 해당 값만 add/remove 한다. 금액 단위는 만원이다.
+change_type은 person_add/person_remove/person_replace/td_assign/date/equipment/rental/vehicle/
+status_flag/memo 중 하나다.
+기간 내 후보가 하나면 그 id를 fields.target_event_id로 반드시 선택한다.
+후보가 없거나 모호하면 선택하지 말고 자동 반영하지 않는다.
+허용 fields: {', '.join(ALLOWED_FIELD_NAMES)}.
+status_flag_action은 add/remove, status_flag는 승인된 세 값만 사용한다.
+예시: '윈터페스타에 소연 30만 원 추가해 줘' → person_add, person=소연, amount_manwon=30;
+'위치에 (TD)성현 배치 추가' → td_assign, td_name=성현;
+'카메라 장비와 렌탈 추가' → equipment 또는 rental;
+'-취소예정 추가/삭제' → status_flag, status_flag_action=add/remove, status_flag=-취소예정.
+구조화 변경만 JSON으로 반환하세요."""
         response = _gemini_generate(
             self._payload([{"text": prompt}], schema=_GEMINI_RESPONSE_SCHEMA),
             api_key=self.api_key,
@@ -178,8 +245,9 @@ class GeminiAdapter:
             },
             {
                 "text": (
-                    "음성을 받아쓰고 변경 추출을 JSON으로 반환하세요: "
-                    "transcript와 change 필드를 포함하세요."
+                    "음성을 받아쓰고 위 SPEC 규칙에 따라 변경 추출을 JSON으로 반환하세요. "
+                    "transcript와 change 필드를 포함하세요. "
+                    "후보 id가 하나면 target_event_id를 선택하세요."
                 )
             },
         ]
@@ -209,8 +277,17 @@ class GeminiAdapter:
 
 def parse_structured_change(value: dict[str, Any]) -> StructuredChange:
     try:
+        value = dict(value)
+        fields = dict(value.get("fields", {}))
+        if "date" in fields and "show_date" not in fields:
+            fields["show_date"] = fields.pop("date")
+        value["fields"] = fields
+        confidence = dict(value.get("confidence", {}))
+        if "date" in confidence and "show_date" not in confidence:
+            confidence["show_date"] = confidence.pop("date")
+        value["confidence"] = confidence
         return StructuredChange.model_validate(value)
-    except ValidationError as exc:
+    except (ValidationError, ValueError) as exc:
         raise ValueError("structured input did not match the approved schema") from exc
 
 
@@ -263,7 +340,7 @@ def _rule_extract(text: str) -> dict[str, Any]:
     ):
         change_type = "date"
     elif "취소" in text or "예정" in text:
-        change_type = "status"
+        change_type = "status_flag"
     elif "메모" in text or "비고" in text:
         change_type = "memo"
     else:
@@ -278,18 +355,100 @@ def _rule_extract(text: str) -> dict[str, Any]:
         for name in re.findall(r"[가-힣]{2,4}", text)
         if name not in ignored_names
     ]
-    fields: dict[str, Any] = {"text": text}
+    fields: dict[str, Any] = {}
     if names:
         fields["person"] = names[-1]
     if amount:
         fields["amount_manwon"] = int(amount.group(1))
     date_match = re.search(r"(20\d{2}[./-]?\d{1,2}[./-]?\d{1,2})", text)
     if date_match:
+        # Keep the legacy rule-parser diagnostic key; server validation maps it
+        # to the Gemini-approved show_date field before accepting the change.
         fields["date"] = date_match.group(1).replace(".", "-").replace("/", "-")
-    confidence = {key: 0.82 for key in fields if key != "text"}
     if change_type == "memo":
-        confidence["text"] = 0.55
+        fields["memo"] = text
+    if change_type == "status_flag":
+        fields["status_flag"] = next((flag for flag in STATUS_FLAGS if flag in text), "-예정")
+        fields["status_flag_action"] = "remove" if "삭제" in text or "제거" in text else "add"
+    confidence = {key: 0.82 for key in fields}
+    if change_type == "memo":
+        confidence["memo"] = 0.55
     return {"change_type": change_type, "fields": fields, "confidence": confidence}
+
+
+def _person_token(person: Any, amount: Any = None) -> str:
+    return f"{person}({amount})" if amount not in (None, "") else str(person)
+
+
+def _append_preserving(value: str, token: str) -> str:
+    if token in value:
+        return value
+    return f"{value},{token}" if value else token
+
+
+def _remove_person(value: str, person: Any) -> str:
+    pattern = re.compile(
+        rf"(?<![\w가-힣])(?:\(TD\))?{re.escape(str(person))}"
+        rf"(?:\([^,)]*\))?(?:,|$)"
+    )
+    return pattern.sub(lambda match: "" if match.group(0).endswith(",") else "", value).strip(",")
+
+
+def _apply_change(before: dict[str, Any], change: StructuredChange, text: str) -> dict[str, Any]:
+    """Apply a narrow edit while retaining every untouched source character."""
+    after = dict(before)
+    fields = change.fields
+    person = fields.get("person")
+    amount = fields.get("amount_manwon")
+    if change.change_type == "person_add" and person:
+        after["location"] = _append_preserving(
+            str(before.get("location", "")), _person_token(person, amount)
+        )
+    elif change.change_type == "person_remove" and person:
+        after["location"] = _remove_person(str(before.get("location", "")), person)
+    elif change.change_type == "person_replace" and person:
+        old = fields.get("memo") or fields.get("role")
+        location = (
+            _remove_person(str(before.get("location", "")), old)
+            if old
+            else str(before.get("location", ""))
+        )
+        after["location"] = _append_preserving(location, _person_token(person, amount))
+    elif change.change_type == "td_assign" and fields.get("td_name"):
+        after["location"] = _append_preserving(
+            str(before.get("location", "")), f"(TD){fields['td_name']}"
+        )
+    elif change.change_type in {"equipment", "rental", "vehicle"}:
+        label = fields.get(change.change_type) or fields.get("role") or text
+        line = f"{change.change_type}: {label}"
+        description = str(before.get("description", ""))
+        after["description"] = (
+            description if line in description else f"{description}\n{line}".strip()
+        )
+    elif change.change_type == "memo":
+        memo = str(fields.get("memo", text))
+        description = str(before.get("description", ""))
+        line = f"메모: {memo}"
+        after["description"] = (
+            description if line in description else f"{description}\n{line}".strip()
+        )
+    elif change.change_type == "status_flag":
+        flag = str(fields.get("status_flag", ""))
+        title = str(before.get("summary", ""))
+        if fields.get("status_flag_action") == "remove":
+            after["summary"] = title.replace(flag, "")
+        elif flag and flag not in title:
+            after["summary"] = f"{title}{flag}"
+    elif change.change_type == "date":
+        new_date = fields.get("show_date") or fields.get("setup_date")
+        if new_date:
+            start = dict(before.get("start", {})) if isinstance(before.get("start"), dict) else {}
+            if "date" in start:
+                start["date"] = new_date
+            elif "dateTime" in start:
+                start["dateTime"] = re.sub(r"^\d{4}-\d{2}-\d{2}", str(new_date), start["dateTime"])
+            after["start"] = start
+    return after
 
 
 class InputAssistant:
@@ -309,15 +468,16 @@ class InputAssistant:
     ) -> dict[str, Any]:
         candidates = candidate_events(events, text, target_date=target_date)
         if selected_event_id:
+            selected = [
+                event
+                for event in candidates.candidates
+                if str(event.get("id")) == selected_event_id
+            ]
             candidates = CandidateResult(
-                [
-                    event
-                    for event in candidates.candidates
-                    if str(event.get("id")) == selected_event_id
-                ],
-                False,
+                selected,
+                not bool(selected),
             )
-        if candidates.selection_required:
+        if candidates.selection_required or not candidates.candidates:
             return {
                 "status": "candidate_selection_required",
                 "candidates": candidates.candidates,
@@ -336,16 +496,22 @@ class InputAssistant:
             fallback = True
             change = parse_structured_change(_rule_extract(text))
         event = candidates.candidates[0]
-        before = {key: event.get(key, "") for key in ("summary", "location", "description")}
-        after = dict(before)
-        if change.change_type.startswith("person") and change.fields.get("person"):
-            after["location"] = (
-                f"{change.fields['person']}({change.fields.get('amount_manwon', '')})"
-            )
-        elif change.change_type == "memo":
-            after["description"] = (
-                f"{before['description']}\n메모: {change.fields.get('text', text)}".strip()
-            )
+        if "target_event_id" not in change.fields:
+            change.fields["target_event_id"] = str(event.get("id", ""))
+        before = {
+            key: event.get(key, "")
+            for key in ("summary", "location", "description", "start", "end")
+        }
+        after = _apply_change(before, change, text)
+        selected_id = change.fields.get("target_event_id")
+        if selected_id and str(selected_id) != str(event.get("id")):
+            return {
+                "status": "candidate_selection_required",
+                "candidates": candidates.candidates,
+                "selection_required": True,
+                "calendar_writeback": False,
+                "approval_status": "pending",
+            }
         return {
             "status": "preview",
             "event": event,
@@ -353,6 +519,7 @@ class InputAssistant:
             "selection_required": False,
             "transcript": text,
             "fallback": fallback,
+            "fallback_reason": getattr(self, "fallback_reason", None),
             "change": {**change.model_dump(), "needs_confirmation": change.needs_confirmation},
             "before": before,
             "after": after,

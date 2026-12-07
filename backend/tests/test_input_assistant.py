@@ -132,3 +132,86 @@ def test_invalid_adapter_json_falls_back_to_rule_parser():
     )
     assert result["fallback"] is True
     assert result["change"]["change_type"] == "person_add"
+
+
+def test_selected_event_id_must_match_a_candidate():
+    result = InputAssistant(openai_key="").preview(
+        events(),
+        "콘서트 11/21 인원 추가",
+        target_date=date(2026, 11, 21),
+        selected_event_id="missing",
+    )
+    assert result["selection_required"] is True
+    assert result["calendar_writeback"] is False
+
+
+def test_approval_payload_contains_only_changed_calendar_fields():
+    from app.main import _input_assistant_changes
+
+    original = {
+        "summary": "윈터페스타-추 -예정",
+        "location": "희웅,(TD)성현",
+        "description": "원문",
+        "start": {"date": "2026-11-21"},
+    }
+    proposed = {**original, "location": "희웅,(TD)성현,소연(30)", "input_assistant": True}
+    assert _input_assistant_changes(original, proposed) == {
+        "location": "희웅,(TD)성현,소연(30)"
+    }
+
+
+def test_gemini_schema_has_properties_on_every_object_and_no_additional_properties():
+    from app.input_assistant import _GEMINI_RESPONSE_SCHEMA
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("type") == "OBJECT":
+                assert "properties" in node
+                assert "additionalProperties" not in node
+                for child in node["properties"].values():
+                    walk(child)
+            else:
+                for child in node.values():
+                    walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(_GEMINI_RESPONSE_SCHEMA)
+
+
+@pytest.mark.parametrize(
+    ("change_type", "fields", "needle"),
+    [
+        ("person_add", {"person": "소연", "amount_manwon": 30}, "소연(30)"),
+        ("person_remove", {"person": "희웅"}, "(TD)성현"),
+        ("person_replace", {"person": "소연", "role": "희웅"}, "소연"),
+        ("td_assign", {"td_name": "소연"}, "(TD)소연"),
+        ("equipment", {"equipment": "카메라"}, "equipment: 카메라"),
+        ("rental", {"rental": "렌즈"}, "rental: 렌즈"),
+        ("vehicle", {"vehicle": "1톤"}, "vehicle: 1톤"),
+        ("status_flag", {"status_flag": "-취소예정", "status_flag_action": "add"}, "-취소예정"),
+        ("memo", {"memo": "콜타임 확인"}, "메모: 콜타임 확인"),
+    ],
+)
+def test_change_types_preserve_unrelated_source(change_type, fields, needle):
+    class Adapter:
+        def extract(self, text, candidates):
+            return {"change_type": change_type, "fields": fields, "confidence": {}}
+
+    original = {
+        "id": "target",
+        "summary": "윈터페스타-추 -예정",
+        "location": "희웅,(TD)성현",
+        "description": "원문 첫 줄\n원문 둘째 줄",
+        "start": {"date": "2026-11-21"},
+    }
+    result = InputAssistant(openai_key="configured", extractor=Adapter()).preview(
+        [original], "변경 요청", target_date=date(2026, 11, 21)
+    )
+    assert result["status"] == "preview"
+    assert needle in " ".join(str(value) for value in result["after"].values())
+    assert result["after"]["description"].startswith(original["description"])
+    if change_type not in {"person_remove", "person_replace"}:
+        assert "희웅" in result["after"]["location"]
+    assert "(TD)성현" in result["after"]["location"]

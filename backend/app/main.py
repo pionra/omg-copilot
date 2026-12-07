@@ -21,6 +21,7 @@ from .graph import build_graph
 from .input_assistant import (
     ExtractionAdapter,
     GeminiAdapter,
+    GeminiRequestError,
     InputAssistant,
     OpenAIExtractionAdapter,
     provider_from_environment,
@@ -337,6 +338,20 @@ class InputAssistantApprovalRequest(BaseModel):
     source_version_id: str
     changes: dict[str, object]
     original_text: str
+
+
+_CALENDAR_CHANGE_FIELDS = ("summary", "location", "description", "start", "end")
+
+
+def _input_assistant_changes(
+    original: dict[str, object], proposed: dict[str, object]
+) -> dict[str, object]:
+    """Keep only actual Calendar field deltas; never replay the whole preview."""
+    return {
+        key: proposed[key]
+        for key in _CALENDAR_CHANGE_FIELDS
+        if key in proposed and proposed[key] != original.get(key)
+    }
 
 
 class ChangeNotificationRequest(BaseModel):
@@ -860,7 +875,7 @@ async def input_assistant_audio(
             if not key:
                 raise RuntimeError("Gemini is not configured; use text input")
             transcript, _change = GeminiAdapter(
-                key, os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+                key, os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
             ).transcribe_and_extract(raw_audio, filename=audio.filename or "recording.webm")
         else:
             if not os.getenv("OPENAI_API_KEY"):
@@ -910,7 +925,7 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
     if provider == "gemini":
         key = os.getenv("GEMINI_API_KEY", "")
         extractor: ExtractionAdapter | None = (
-            GeminiAdapter(key, os.getenv("GEMINI_MODEL", "gemini-2.0-flash"))
+            GeminiAdapter(key, os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
             if key
             else None
         )
@@ -928,7 +943,7 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
             target_date=target,
             selected_event_id=payload.selected_event_id,
         )
-    except Exception:
+    except Exception as exc:
         # Provider errors are a user-confirmation/fallback state, never a 500.
         result = InputAssistant(openai_key="").preview(
             _assistant_events(),
@@ -936,6 +951,15 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
             target_date=target,
             selected_event_id=payload.selected_event_id,
         )
+        result["fallback_reason"] = (
+            f"Gemini {exc.status_code}"
+            if isinstance(exc, GeminiRequestError)
+            else "Gemini 요청 실패"
+        )
+        if isinstance(exc, GeminiRequestError):
+            logging.getLogger("input_assistant").warning(
+                "Gemini HTTP error status=%s body=%s", exc.status_code, exc.body[:300]
+            )
     if result.get("status") == "preview":
         with SessionLocal.begin() as session:
             event = _event_from_store(session, result["event"])
@@ -968,10 +992,20 @@ def input_assistant_approve(payload: InputAssistantApprovalRequest) -> dict[str,
     if not admin_password_matches(payload.admin_password):
         raise HTTPException(status_code=403, detail="administrator authentication failed")
     with SessionLocal() as session:
+        source_version = session.get(EventVersion, payload.source_version_id)
+        if source_version is None or source_version.calendar_event_id != payload.event_id:
+            raise HTTPException(status_code=404, detail="write-back source not found")
+        calendar_changes = _input_assistant_changes(
+            source_version.raw_snapshot, payload.changes
+        )
         item = ConfirmationQueue(session).enqueue(
             payload.event_id,
             payload.source_version_id,
-            {**payload.changes, "input_assistant": True, "input_original": payload.original_text},
+            {
+                **calendar_changes,
+                "input_assistant": True,
+                "input_original": payload.original_text,
+            },
             reason="입력 비서 승인",
         )
         session.commit()

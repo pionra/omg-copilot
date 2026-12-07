@@ -183,7 +183,7 @@ class CalendarWritebackService:
         changes = {
             key: deepcopy(value)
             for key, value in item.proposed_changes.items()
-            if key in {"summary", "location", "description"}
+            if key in {"summary", "location", "description", "start", "end"}
         }
         changes["extendedProperties"] = properties
         try:
