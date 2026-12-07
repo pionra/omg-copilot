@@ -1,0 +1,19 @@
+[Unit]
+Description=OMG Cloudflare Tunnel
+Wants=network-online.target omg-frontend.service omg-backend.service
+After=network-online.target omg-frontend.service omg-backend.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu
+Environment=HOME=/home/ubuntu
+ExecStart=/usr/bin/cloudflared tunnel --config /home/ubuntu/.cloudflared/config.yml run omg
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

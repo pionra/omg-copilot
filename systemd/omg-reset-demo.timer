@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily OMG demo database reset timer
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+Unit=omg-reset-demo.service
+
+[Install]
+WantedBy=timers.target

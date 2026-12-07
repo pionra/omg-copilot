@@ -87,6 +87,55 @@ curl -I https://omg.pionra.work
 
 `deploy/reset_demo.py`는 ICS 원본이 있으면 이를 파싱하고 snapshot 전체를 SQLite `calendar_events`에 import합니다. `fixtures/calendar_archive/test-calendar.ics`가 없으면 캘린더 복원만 건너뛰고 DB 초기화는 성공합니다. `--restore-test-calendar`를 붙여도 원본이 없으면 외부 쓰기를 하지 않습니다.
 
+## Oracle 리눅스 서버 배포
+
+Oracle Cloud Free Tier의 Ubuntu 22.04 x86_64 VM(사용자 `ubuntu`)에 배포할 때는 `deploy/linux/bootstrap.sh`를 최초 한 번 실행하고, 이후 `deploy/linux/update-live.sh`로 공개 저장소의 `master`를 갱신합니다. 두 스크립트는 앱과 Cloudflare Tunnel을 127.0.0.1에만 바인딩하며 방화벽이나 외부 포트를 변경하지 않습니다. 실제 서버 반영은 승인된 운영 작업에서만 수행하십시오.
+
+```sh
+# Mac에서 Oracle VM으로 최초 bootstrap만 먼저 복사·실행합니다.
+# 실제 주소와 저장소 URL은 운영자가 직접 설정하고 값 자체를 기록하지 않습니다.
+SERVER=ubuntu@<ORACLE_IP>
+scp deploy/linux/bootstrap.sh "$SERVER:/tmp/omg-bootstrap.sh"
+ssh "$SERVER" 'sudo bash /tmp/omg-bootstrap.sh'
+
+# bootstrap이 만든 경로에 운영 비밀 파일을 복사합니다.
+scp .env "$SERVER:/home/ubuntu/omg-live/.env"
+scp token.json "$SERVER:/home/ubuntu/omg-data/secrets/token.json"
+scp credentials.json "$SERVER:/home/ubuntu/omg-data/secrets/credentials.json"
+ssh "$SERVER" 'sudo install -d -o ubuntu -g ubuntu -m 0700 /home/ubuntu/.cloudflared'
+scp "$HOME/.cloudflared/cert.pem" "$SERVER:/home/ubuntu/.cloudflared/cert.pem"
+scp "$HOME/.cloudflared/<터널ID>.json" "$SERVER:/home/ubuntu/.cloudflared/<터널ID>.json"
+scp "$HOME/.cloudflared/config.yml" "$SERVER:/home/ubuntu/.cloudflared/config.yml"
+ssh "$SERVER" 'sudo chown -R ubuntu:ubuntu /home/ubuntu/.cloudflared /home/ubuntu/omg-data/secrets && sudo chmod 700 /home/ubuntu/omg-data/secrets /home/ubuntu/.cloudflared'
+```
+
+서버에서 최초 설치와 서비스를 등록합니다. `REPO_URL`은 실제 공개 GitHub 저장소 URL로 운영자가 직접 설정합니다.
+
+```sh
+ssh "$SERVER" 'sudo -u ubuntu REPO_URL=https://github.com/OWNER/REPOSITORY.git /home/ubuntu/omg-live/deploy/linux/update-live.sh'
+ssh "$SERVER" 'sudo cp /home/ubuntu/omg-live/systemd/*.service /etc/systemd/system/ && sudo cp /home/ubuntu/omg-live/systemd/*.timer /etc/systemd/system/ && sudo systemctl daemon-reload'
+ssh "$SERVER" 'sudo systemctl enable --now omg-backend.service omg-frontend.service cloudflared.service omg-reset-demo.timer'
+```
+
+서버 `.env`에는 다음처럼 서버의 데이터·OAuth 파일 경로를 지정합니다. 실제 값과 비밀값은 이 문서, 로그, 커밋에 넣지 않습니다.
+
+```dotenv
+OMG_DB_PATH=/home/ubuntu/omg-data/omg.sqlite3
+GOOGLE_CALENDAR_CREDENTIALS_PATH=/home/ubuntu/omg-data/secrets/credentials.json
+GOOGLE_CALENDAR_TOKEN_PATH=/home/ubuntu/omg-data/secrets/token.json
+```
+
+서버로 전환한 뒤 Mac에서 기존 앱과 터널을 중지하려면 다음을 실행합니다. 등록되지 않은 launchd 항목은 `bootout`이 실패할 수 있으므로 해당 줄만 건너뜁니다.
+
+```sh
+for label in work.omg.backend work.omg.frontend work.omg.reset-demo; do
+  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+done
+pkill -TERM -x cloudflared 2>/dev/null || true
+```
+
+서버 상태와 로그는 `systemctl status omg-backend omg-frontend cloudflared` 및 `journalctl -u <서비스명>`으로 확인합니다. Cloudflare Tunnel의 `config.yml`은 `/home/ubuntu/.cloudflared/config.yml`에서 읽으며, 앱 서비스는 백엔드 `127.0.0.1:8100`, 프론트엔드 `127.0.0.1:3000`으로만 수신합니다.
+
 ## 테스트 및 품질
 
 ```sh

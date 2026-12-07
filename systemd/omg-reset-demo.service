@@ -1,0 +1,15 @@
+[Unit]
+Description=Reset OMG demo database
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/omg-live
+EnvironmentFile=/home/ubuntu/omg-live/.env
+Environment=HOME=/home/ubuntu
+Environment=UV_PYTHON=3.12
+ExecStart=/usr/local/bin/uv run --project /home/ubuntu/omg-live/backend python /home/ubuntu/omg-live/deploy/reset_demo.py --restore-test-calendar
+StandardOutput=journal
+StandardError=journal
