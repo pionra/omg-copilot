@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from app.input_assistant import (
+    GeminiRequestError,
     InputAssistant,
     StructuredChange,
     _rule_extract,
@@ -41,6 +42,17 @@ def test_structured_schema_rejects_unknown_change_type_and_exposes_confidence():
     assert change.needs_confirmation == ["amount_manwon"]
     with pytest.raises(ValueError):
         parse_structured_change({"change_type": "payment"})
+
+
+def test_structured_schema_rejects_wrong_field_types():
+    with pytest.raises(ValueError):
+        parse_structured_change(
+            {
+                "change_type": "person_add",
+                "fields": {"person": "소연", "amount_manwon": "30"},
+                "confidence": {},
+            }
+        )
 
 
 def test_rule_parser_prefers_person_add_when_date_token_is_context():
@@ -158,6 +170,32 @@ def test_approval_payload_contains_only_changed_calendar_fields():
     assert _input_assistant_changes(original, proposed) == {
         "location": "희웅,(TD)성현,소연(30)"
     }
+
+
+def test_approval_delta_does_not_send_preview_only_empty_fields():
+    original = {"summary": "제목", "location": "기존", "description": "원문"}
+    proposed = {
+        **original,
+        "start": {"date": "2026-11-21"},
+        "end": {"date": "2026-11-22"},
+        "location": "변경",
+    }
+    from app.main import _input_assistant_changes
+
+    assert _input_assistant_changes(original, proposed) == {"location": "변경"}
+
+
+def test_gemini_http_diagnostic_masks_json_credentials():
+    error = GeminiRequestError(
+        400,
+        '{"error":{"message":"Authorization: Bearer secret-token",'
+        '"apiKey":"secret-api-key","token":"secret-token-2"}}',
+    )
+    assert error.status_code == 400
+    assert "secret-token" not in error.body
+    assert "secret-api-key" not in error.body
+    assert "secret-token-2" not in error.body
+    assert "[REDACTED]" in error.body
 
 
 def test_gemini_schema_has_properties_on_every_object_and_no_additional_properties():

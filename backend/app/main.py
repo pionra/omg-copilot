@@ -350,7 +350,7 @@ def _input_assistant_changes(
     return {
         key: proposed[key]
         for key in _CALENDAR_CHANGE_FIELDS
-        if key in proposed and proposed[key] != original.get(key)
+        if key in proposed and key in original and proposed[key] != original[key]
     }
 
 

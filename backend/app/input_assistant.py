@@ -44,6 +44,12 @@ class StructuredChange(BaseModel):
         unknown_confidence = set(result.confidence) - set(ALLOWED_FIELD_NAMES)
         if unknown or unknown_confidence:
             raise ValueError("structured input contains an unknown field")
+        for name, field_value in result.fields.items():
+            if name in {"amount_manwon", "td_fee"}:
+                if isinstance(field_value, bool) or not isinstance(field_value, (int, float)):
+                    raise ValueError(f"{name} must be numeric")
+            elif not isinstance(field_value, str):
+                raise ValueError(f"{name} must be a string")
         action = result.fields.get("status_flag_action")
         if action is not None and action not in {"add", "remove"}:
             raise ValueError("status_flag_action must be add or remove")
@@ -71,16 +77,30 @@ class SpeechAdapter(Protocol):
     def transcribe(self, audio: bytes, *, filename: str, model: str) -> str: ...
 
 
+def _redact_diagnostic(body: str) -> str:
+    """Keep a short provider diagnostic without credential values."""
+    redacted = re.sub(
+        r"(?i)(authorization\s*:\s*bearer\s+)([^\s,}\"']+)",
+        r"\1[REDACTED]",
+        body,
+    )
+    redacted = re.sub(
+        (
+            r"(?i)([\"']?(?:api[_ -]?key|authorization|bearer|token)"
+            r"[\"']?\s*[:=]\s*[\"']?)([^\"'\s,}]+)"
+        ),
+        r"\1[REDACTED]",
+        redacted,
+    )
+    return redacted
+
+
 class GeminiRequestError(RuntimeError):
     """A provider error containing only a short, redacted diagnostic."""
 
     def __init__(self, status_code: int, body: str) -> None:
         self.status_code = status_code
-        self.body = re.sub(
-            r"(?i)(api[_ -]?key|authorization|bearer|token)\s*[:=]\s*[^,\s]+",
-            r"\1=[REDACTED]",
-            body,
-        )
+        self.body = _redact_diagnostic(body)[:500]
         super().__init__(f"Gemini {status_code}")
 
 
