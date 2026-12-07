@@ -10,6 +10,8 @@ dependencies = [
     "google-api-python-client>=2.150,<3",
     "google-auth-oauthlib>=1.2,<2",
     "langgraph>=1.2.25",
+    "python-multipart>=0.0.34",
+    "openai>=3.65.0",
 ]
 
 [project.optional-dependencies]

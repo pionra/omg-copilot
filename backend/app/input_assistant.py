@@ -1,0 +1,241 @@
+"""Approval-gated text and voice input assistant.
+
+The deterministic parser is intentionally usable without an OpenAI key. OpenAI
+adapters are injected by the API boundary so tests never make network calls.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+
+class StructuredChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    change_type: str = Field(
+        pattern=r"^(person_add|person_remove|person_replace|date|equipment|rental|vehicle|status|memo)$"
+    )
+    fields: dict[str, Any] = Field(default_factory=dict)
+    confidence: dict[str, float] = Field(default_factory=dict)
+
+    @property
+    def needs_confirmation(self) -> list[str]:
+        return [name for name, value in self.confidence.items() if value < 0.7]
+
+
+@dataclass(frozen=True)
+class CandidateResult:
+    candidates: list[dict[str, Any]]
+    selection_required: bool
+
+
+class ExtractionAdapter(Protocol):
+    def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]: ...
+
+
+class SpeechAdapter(Protocol):
+    def transcribe(self, audio: bytes, *, filename: str, model: str) -> str: ...
+
+
+class OpenAIExtractionAdapter:
+    """Small server-side adapter using strict structured JSON output."""
+
+    def __init__(self, api_key: str, model: str) -> None:
+        from openai import OpenAI
+
+        self.client = OpenAI(api_key=api_key)
+        self.model = model
+
+    def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": f"후보 일정: {candidates}\n입력: {text}"}],
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "input_assistant_change",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "change_type": {"type": "string"},
+                            "fields": {"type": "object"},
+                            "confidence": {
+                                "type": "object",
+                                "additionalProperties": {"type": "number"},
+                            },
+                        },
+                        "required": ["change_type", "fields", "confidence"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+        )
+        content = response.choices[0].message.content or "{}"
+        return parse_structured_change(decode_llm_json(content)).model_dump()
+
+
+def parse_structured_change(value: dict[str, Any]) -> StructuredChange:
+    try:
+        return StructuredChange.model_validate(value)
+    except ValidationError as exc:
+        raise ValueError("structured input did not match the approved schema") from exc
+
+
+def _event_date(event: dict[str, Any]) -> str:
+    start = event.get("start", {})
+    value = start.get("date", start.get("dateTime", "")) if isinstance(start, dict) else start
+    return str(value)[:10]
+
+
+def candidate_events(
+    events: list[dict[str, Any]], text: str, *, target_date: date | None
+) -> CandidateResult:
+    date_text = target_date.isoformat() if target_date else None
+    dates = re.findall(r"(20\d{2})[./-]?(\d{1,2})[./-](\d{1,2})", text)
+    if dates and date_text is None:
+        year, month, day = dates[0]
+        date_text = f"{year}-{int(month):02d}-{int(day):02d}"
+    terms = [
+        term
+        for term in re.findall(r"[가-힣A-Za-z0-9]{2,}", text)
+        if term not in {"추가", "삭제", "교체", "변경"}
+    ]
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for event in events:
+        title = str(event.get("summary", ""))
+        event_date = _event_date(event)
+        if date_text and event_date != date_text:
+            continue
+        score = (3 if date_text else 0) + sum(term in title for term in terms)
+        if score:
+            scored.append((score, event))
+    scored.sort(key=lambda item: (-item[0], _event_date(item[1]), str(item[1].get("id", ""))))
+    candidates = [event for _, event in scored]
+    return CandidateResult(candidates, len(candidates) != 1)
+
+
+def _rule_extract(text: str) -> dict[str, Any]:
+    if "교체" in text:
+        change_type = "person_replace"
+    elif "삭제" in text or "제거" in text:
+        change_type = "person_remove"
+    elif "장비" in text or "렌탈" in text or "차량" in text:
+        change_type = "equipment" if "장비" in text else ("rental" if "렌탈" in text else "vehicle")
+    elif "날짜" in text or re.search(r"20\d{2}[./-]?\d{1,2}[./-]?\d{1,2}", text):
+        change_type = "date"
+    elif "취소" in text or "예정" in text:
+        change_type = "status"
+    elif "메모" in text or "비고" in text:
+        change_type = "memo"
+    else:
+        change_type = "person_add" if "추가" in text else "memo"
+    amount = re.search(r"(\d+)\s*만(?:원)?", text)
+    names = re.findall(r"[가-힣]{2,4}", text)
+    fields: dict[str, Any] = {"text": text}
+    if names:
+        fields["person"] = names[-1]
+    if amount:
+        fields["amount_manwon"] = int(amount.group(1))
+    date_match = re.search(r"(20\d{2}[./-]?\d{1,2}[./-]?\d{1,2})", text)
+    if date_match:
+        fields["date"] = date_match.group(1).replace(".", "-").replace("/", "-")
+    confidence = {key: 0.82 for key in fields if key != "text"}
+    if change_type == "memo":
+        confidence["text"] = 0.55
+    return {"change_type": change_type, "fields": fields, "confidence": confidence}
+
+
+class InputAssistant:
+    def __init__(
+        self, *, openai_key: str | None = None, extractor: ExtractionAdapter | None = None
+    ) -> None:
+        self.openai_key = openai_key if openai_key is not None else os.getenv("OPENAI_API_KEY", "")
+        self.extractor = extractor
+
+    def preview(
+        self,
+        events: list[dict[str, Any]],
+        text: str,
+        *,
+        target_date: date | None = None,
+        selected_event_id: str | None = None,
+    ) -> dict[str, Any]:
+        candidates = candidate_events(events, text, target_date=target_date)
+        if selected_event_id:
+            candidates = CandidateResult(
+                [
+                    event
+                    for event in candidates.candidates
+                    if str(event.get("id")) == selected_event_id
+                ],
+                False,
+            )
+        if candidates.selection_required:
+            return {
+                "status": "candidate_selection_required",
+                "candidates": candidates.candidates,
+                "selection_required": True,
+                "calendar_writeback": False,
+                "approval_status": "pending",
+            }
+        fallback = not bool(self.openai_key) or self.extractor is None
+        if self.extractor is not None:
+            raw = self.extractor.extract(text, candidates.candidates)
+        else:
+            raw = _rule_extract(text)
+        try:
+            change = parse_structured_change(raw)
+        except ValueError:
+            fallback = True
+            change = parse_structured_change(_rule_extract(text))
+        event = candidates.candidates[0]
+        before = {key: event.get(key, "") for key in ("summary", "location", "description")}
+        after = dict(before)
+        if change.change_type.startswith("person") and change.fields.get("person"):
+            after["location"] = (
+                f"{change.fields['person']}({change.fields.get('amount_manwon', '')})"
+            )
+        elif change.change_type == "memo":
+            after["description"] = (
+                f"{before['description']}\n메모: {change.fields.get('text', text)}".strip()
+            )
+        return {
+            "status": "preview",
+            "event": event,
+            "candidates": candidates.candidates,
+            "selection_required": False,
+            "transcript": text,
+            "fallback": fallback,
+            "change": {**change.model_dump(), "needs_confirmation": change.needs_confirmation},
+            "before": before,
+            "after": after,
+            "calendar_writeback": False,
+            "approval_status": "pending",
+        }
+
+
+def safe_log_payload(result: dict[str, Any], *, approved: bool = False) -> dict[str, Any]:
+    return {
+        "transcript": str(result.get("transcript", ""))[:2000],
+        "extraction": result.get("change", {}),
+        "confidence": result.get("change", {}).get("confidence", {}),
+        "candidate_selection": result.get("selection_required", False),
+        "approved": approved,
+    }
+
+
+def decode_llm_json(content: str) -> dict[str, Any]:
+    try:
+        value = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ValueError("model output was not JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("model output must be a JSON object")
+    return value

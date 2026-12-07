@@ -5,10 +5,11 @@ import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
+from .input_assistant import InputAssistant, OpenAIExtractionAdapter, safe_log_payload
 from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
     RecipientCandidate,
@@ -77,9 +79,7 @@ def _mail_service() -> SupplementMailService:
 def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
     candidates: list[RecipientCandidate] = []
     people_path = (
-        str(_PEOPLE_PATH)
-        if "_PEOPLE_PATH" in globals()
-        else "fixtures/master/people.json"
+        str(_PEOPLE_PATH) if "_PEOPLE_PATH" in globals() else "fixtures/master/people.json"
     )
     people = people_email_map(people_path)
     title = event.get("summary")
@@ -173,9 +173,7 @@ async def lifespan(_app: FastAPI):
     enabled = os.getenv("SYNC_POLL_ENABLED", "true").lower() not in {"0", "false", "no"}
     if enabled:
         mode = os.getenv("SYNC_POLL_MODE", "fixture")
-        source = (
-            _fixture_source() if mode == "fixture" else GoogleCalendarSource()
-        )
+        source = _fixture_source() if mode == "fixture" else GoogleCalendarSource()
         sync_service = SyncService(source, _sync_store, mode=mode)
         # Fixture mode must be immediately useful after a clean clone.  Do not
         # trigger OAuth on startup for live mode; that remains an explicit sync.
@@ -316,6 +314,22 @@ class ConfirmationDecisionRequest(BaseModel):
 class VoiceInputRequest(BaseModel):
     admin_password: str
     audio_text: str
+
+
+class InputAssistantPreviewRequest(BaseModel):
+    admin_password: str
+    text: str
+    target_date: str | None = None
+    selected_event_id: str | None = None
+
+
+class InputAssistantApprovalRequest(BaseModel):
+    admin_password: str
+    approved_by: str = "관리자"
+    event_id: str
+    source_version_id: str
+    changes: dict[str, object]
+    original_text: str
 
 
 class ChangeNotificationRequest(BaseModel):
@@ -622,11 +636,7 @@ def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict
 @app.post("/sync")
 def sync_calendar(request: SyncRequest) -> dict[str, object]:
     """Run either the explicit fixture seam or the read-only OAuth source."""
-    source = (
-        _fixture_source()
-        if request.mode == "fixture"
-        else GoogleCalendarSource()
-    )
+    source = _fixture_source() if request.mode == "fixture" else GoogleCalendarSource()
     service = SyncService(source, _sync_store, mode=request.mode)
     try:
         result = service.sync(CALENDAR_ID)
@@ -819,6 +829,126 @@ def voice_input(payload: VoiceInputRequest) -> dict[str, object]:
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="administrator authentication failed") from exc
     return {"status": "preview", "transcript": transcript, "calendar_writeback": False}
+
+
+@app.post("/input-assistant/audio")
+async def input_assistant_audio(
+    admin_password: str, audio: UploadFile = File(...)
+) -> dict[str, object]:
+    """Accept a MediaRecorder blob without persisting the binary audio."""
+    if not admin_password_matches(admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    if os.getenv("VOICE_INPUT_ENABLED", "false").lower() not in {"1", "true", "yes"}:
+        raise HTTPException(status_code=404, detail="voice input disabled; use text input")
+    try:
+        _voice_service.limit = int(os.getenv("VOICE_HOURLY_LIMIT", "10"))
+        raw_audio = await audio.read()
+        if not os.getenv("OPENAI_API_KEY"):
+            raise RuntimeError("OpenAI speech recognition is not configured; use text input")
+        from openai import OpenAI
+
+        transcript = (
+            OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+            .audio.transcriptions.create(
+                model=os.getenv("OPENAI_STT_MODEL", "whisper-1"),
+                file=(audio.filename or "recording.webm", raw_audio),
+            )
+            .text
+        )
+        _voice_service.transcribe(admin_password, transcript)
+        return {"status": "transcript", "transcript": transcript, "calendar_writeback": False}
+    except VoiceRateLimitError as exc:
+        raise HTTPException(status_code=429, detail="voice input hourly limit exceeded") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        await audio.close()
+
+
+def _assistant_events() -> list[dict[str, object]]:
+    try:
+        return list(_sync_store.load().events)
+    except FileNotFoundError:
+        return []
+
+
+@app.post("/input-assistant/preview")
+def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, object]:
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    from datetime import date
+
+    from sqlalchemy import select
+
+    from .supplements import _event_from_store
+
+    target = date.fromisoformat(payload.target_date) if payload.target_date else None
+    key = os.getenv("OPENAI_API_KEY", "")
+    extractor = (
+        OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini")) if key else None
+    )
+    try:
+        result = InputAssistant(openai_key=key, extractor=extractor).preview(
+            _assistant_events(),
+            payload.text,
+            target_date=target,
+            selected_event_id=payload.selected_event_id,
+        )
+    except Exception:
+        # Provider errors are a user-confirmation/fallback state, never a 500.
+        result = InputAssistant(openai_key="").preview(
+            _assistant_events(),
+            payload.text,
+            target_date=target,
+            selected_event_id=payload.selected_event_id,
+        )
+    if result.get("status") == "preview":
+        with SessionLocal.begin() as session:
+            event = _event_from_store(session, result["event"])
+            version = session.scalar(
+                select(EventVersion)
+                .where(EventVersion.calendar_event_id == event.id)
+                .order_by(EventVersion.version_number.desc())
+            )
+            result["event_id"] = event.id
+            result["source_version_id"] = version.id if version else None
+            now = datetime.now(UTC)
+            session.add(
+                AgentRun(
+                    agent_name="input_assistant",
+                    trigger_type="input_assistant",
+                    calendar_event_id=event.id,
+                    event_version_id=version.id if version else None,
+                    status="success",
+                    started_at=now,
+                    finished_at=now,
+                    input_summary={"text_length": len(payload.text)},
+                    output_summary=safe_log_payload(result),
+                )
+            )
+    return result
+
+
+@app.post("/input-assistant/approve")
+def input_assistant_approve(payload: InputAssistantApprovalRequest) -> dict[str, object]:
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    with SessionLocal() as session:
+        item = ConfirmationQueue(session).enqueue(
+            payload.event_id,
+            payload.source_version_id,
+            {**payload.changes, "input_assistant": True, "input_original": payload.original_text},
+            reason="입력 비서 승인",
+        )
+        session.commit()
+        queue_id = item.id
+    approval = approve_confirmation_queue(
+        queue_id,
+        ConfirmationApprovalRequest(
+            admin_password=payload.admin_password, approved_by=payload.approved_by
+        ),
+    )
+    return {**approval, "source": "입력 비서", "original_text_saved": True}
 
 
 @app.get("/master/people")

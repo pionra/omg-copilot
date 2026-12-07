@@ -207,14 +207,19 @@ class CalendarWritebackService:
             normalized_snapshot=source.normalized_snapshot,
             diff=_diff(before, after, [key for key in changes if key != "extendedProperties"]),
             change_source=(
-                "supplement_input"
-                if "change_plan" in item.proposed_changes
-                else "agent_proposal_approved"
+                "input_assistant"
+                if item.proposed_changes.get("input_assistant")
+                else (
+                    "supplement_input"
+                    if "change_plan" in item.proposed_changes
+                    else "agent_proposal_approved"
+                )
             ),
             changed_at=datetime.now(UTC),
             approved_at=datetime.now(UTC),
             reason=(
-                f"{item.reason}; 입력자={item.proposed_changes.get('inputter', '알 수 없음')}; "
+                f"{item.reason}; 원문={item.proposed_changes.get('input_original', '')[:1000]}; "
+                f"입력자={item.proposed_changes.get('inputter', '알 수 없음')}; "
                 f"승인자={approved_by}"
             ),
             google_etag=str(updated.get("etag", "")),

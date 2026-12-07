@@ -47,6 +47,8 @@ class GraphState(TypedDict, total=False):
     notification_result: Any
     reinspect_marked: bool
     suppress_supplement_mail: bool
+    input_assistant_request: bool
+    input_length: int
 
 
 def _event_id(state: GraphState) -> str:
@@ -156,9 +158,7 @@ def _send_supplement(state: GraphState) -> GraphState:
     elif service is not None:
         start = state["event"].get("start", {})
         start_value = (
-            start.get("dateTime", start.get("date", ""))
-            if isinstance(start, dict)
-            else start
+            start.get("dateTime", start.get("date", "")) if isinstance(start, dict) else start
         )
         normalized = state.get("parsed", {}).get("normalized", {})
         owner_emails: dict[str, str] = {}
@@ -222,6 +222,8 @@ def _send_supplement(state: GraphState) -> GraphState:
 
 
 def _route(state: GraphState) -> str:
+    if state.get("input_assistant_request"):
+        return "input_assistant"
     if state.get("change_notification"):
         return "change_notification"
     if state.get("confirmation_request"):
@@ -231,6 +233,17 @@ def _route(state: GraphState) -> str:
     if state.get("skipped"):
         return "done"
     return "parse"
+
+
+def _input_assistant(state: GraphState) -> GraphState:
+    """Record the explicit input-assistant processing step before approval."""
+    _log(
+        state,
+        "input_assistant",
+        {"event_id": _event_id(state), "input_length": state.get("input_length", 0)},
+        {"decision": "preview_only", "calendar_writeback": False},
+    )
+    return {**state, "nodes": [*state.get("nodes", []), "input_assistant"]}
 
 
 def _change_notification(state: GraphState) -> GraphState:
@@ -297,6 +310,7 @@ class RuntimeGraph:
         graph.add_node("settlement", _settlement)
         graph.add_node("confirmation_writeback", _confirmation_writeback)
         graph.add_node("change_notification", _change_notification)
+        graph.add_node("input_assistant", _input_assistant)
         graph.add_edge(START, "orchestrator")
         graph.add_conditional_edges(
             "orchestrator",
@@ -306,12 +320,14 @@ class RuntimeGraph:
                 "settlement": "settlement",
                 "confirmation_writeback": "confirmation_writeback",
                 "change_notification": "change_notification",
+                "input_assistant": "input_assistant",
                 "done": END,
             },
         )
         graph.add_edge("settlement", END)
         graph.add_edge("confirmation_writeback", END)
         graph.add_edge("change_notification", END)
+        graph.add_edge("input_assistant", END)
         graph.add_edge("parse", "review")
         graph.add_conditional_edges("review", _after_review, {"send": "send", "done": END})
         graph.add_edge("send", END)
