@@ -160,7 +160,13 @@ def _send_supplement(state: GraphState) -> GraphState:
         if not grouped:
             grouped = {"": review["missing"]}
         outcomes: list[str] = []
+        sent_recipients: set[str] = set()
         for recipient, missing in grouped.items():
+            recipient_key = recipient.strip().lower()
+            if recipient_key and recipient_key in sent_recipients:
+                continue
+            if recipient_key:
+                sent_recipients.add(recipient_key)
             candidates = (
                 [RecipientCandidate("stage_owner", recipient)]
                 if recipient
