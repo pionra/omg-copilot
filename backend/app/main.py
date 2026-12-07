@@ -18,7 +18,14 @@ from sqlalchemy import select
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
-from .input_assistant import InputAssistant, OpenAIExtractionAdapter, safe_log_payload
+from .input_assistant import (
+    ExtractionAdapter,
+    GeminiAdapter,
+    InputAssistant,
+    OpenAIExtractionAdapter,
+    provider_from_environment,
+    safe_log_payload,
+)
 from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
     RecipientCandidate,
@@ -844,18 +851,30 @@ async def input_assistant_audio(
         _voice_service.limit = int(os.getenv("VOICE_HOURLY_LIMIT", "10"))
         _voice_service.check_available(admin_password)
         raw_audio = await audio.read()
-        if not os.getenv("OPENAI_API_KEY"):
-            raise RuntimeError("OpenAI speech recognition is not configured; use text input")
-        from openai import OpenAI
+        try:
+            provider = provider_from_environment()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if provider == "gemini":
+            key = os.getenv("GEMINI_API_KEY", "")
+            if not key:
+                raise RuntimeError("Gemini is not configured; use text input")
+            transcript, _change = GeminiAdapter(
+                key, os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+            ).transcribe_and_extract(raw_audio, filename=audio.filename or "recording.webm")
+        else:
+            if not os.getenv("OPENAI_API_KEY"):
+                raise RuntimeError("OpenAI speech recognition is not configured; use text input")
+            from openai import OpenAI
 
-        transcript = (
-            OpenAI(api_key=os.environ["OPENAI_API_KEY"])
-            .audio.transcriptions.create(
-                model=os.getenv("OPENAI_STT_MODEL", "whisper-1"),
-                file=(audio.filename or "recording.webm", raw_audio),
+            transcript = (
+                OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+                .audio.transcriptions.create(
+                    model=os.getenv("OPENAI_STT_MODEL", "whisper-1"),
+                    file=(audio.filename or "recording.webm", raw_audio),
+                )
+                .text
             )
-            .text
-        )
         _voice_service.transcribe(admin_password, transcript)
         return {"status": "transcript", "transcript": transcript, "calendar_writeback": False}
     except VoiceRateLimitError as exc:
@@ -884,10 +903,24 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
     from .supplements import _event_from_store
 
     target = date.fromisoformat(payload.target_date) if payload.target_date else None
-    key = os.getenv("OPENAI_API_KEY", "")
-    extractor = (
-        OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini")) if key else None
-    )
+    try:
+        provider = provider_from_environment()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if provider == "gemini":
+        key = os.getenv("GEMINI_API_KEY", "")
+        extractor: ExtractionAdapter | None = (
+            GeminiAdapter(key, os.getenv("GEMINI_MODEL", "gemini-2.0-flash"))
+            if key
+            else None
+        )
+    else:
+        key = os.getenv("OPENAI_API_KEY", "")
+        extractor = (
+            OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
+            if key
+            else None
+        )
     try:
         result = InputAssistant(openai_key=key, extractor=extractor).preview(
             _assistant_events(),

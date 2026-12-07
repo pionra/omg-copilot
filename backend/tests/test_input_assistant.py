@@ -67,3 +67,68 @@ def test_text_without_openai_uses_rule_fallback_and_never_writes_before_approval
     assert result["calendar_writeback"] is False
     assert result["approval_status"] == "pending"
     assert result["change"]["confidence"]["person"] >= 0.5
+
+
+def test_provider_defaults_to_gemini_and_rejects_unknown(monkeypatch):
+    from app.input_assistant import provider_from_environment
+
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    assert provider_from_environment() == "gemini"
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    assert provider_from_environment() == "openai"
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    with pytest.raises(ValueError, match="LLM_PROVIDER"):
+        provider_from_environment()
+
+
+def test_gemini_adapter_validates_structured_response_without_network(monkeypatch):
+    from app.input_assistant import GeminiAdapter
+
+    seen = {}
+
+    def fake_request(payload, *, api_key, model):
+        seen.update(payload=payload, api_key=api_key, model=model)
+        content = (
+            '{"change_type":"person_add","fields":{"person":"선겸"},'
+            '"confidence":{"person":0.91}}'
+        )
+        return {"candidates": [{"content": {"parts": [{"text": content}]}}]}
+
+    monkeypatch.setattr("app.input_assistant._gemini_generate", fake_request)
+    result = GeminiAdapter("not-a-real-key", "gemini-test").extract("선겸 추가", [])
+    assert result["change_type"] == "person_add"
+    assert result["confidence"]["person"] == 0.91
+    assert seen["api_key"] == "not-a-real-key"
+    assert seen["model"] == "gemini-test"
+    assert seen["payload"]["generationConfig"]["responseMimeType"] == "application/json"
+
+
+def test_gemini_adapter_audio_uses_inline_data_and_returns_transcript(monkeypatch):
+    from app.input_assistant import GeminiAdapter
+
+    def fake_request(payload, *, api_key, model):
+        assert payload["contents"][0]["parts"][0]["inlineData"]["mimeType"] == "audio/webm"
+        content = (
+            '{"transcript":"선겸 추가","change":{"change_type":"person_add",'
+            '"fields":{"person":"선겸"},"confidence":{"person":0.9}}}'
+        )
+        return {"candidates": [{"content": {"parts": [{"text": content}]}}]}
+
+    monkeypatch.setattr("app.input_assistant._gemini_generate", fake_request)
+    adapter = GeminiAdapter("not-a-real-key", "gemini-test")
+    transcript, change = adapter.transcribe_and_extract(b"audio", filename="recording.webm")
+    assert transcript == "선겸 추가"
+    assert change["fields"]["person"] == "선겸"
+
+
+def test_invalid_adapter_json_falls_back_to_rule_parser():
+    class InvalidAdapter:
+        def extract(self, text, candidates):
+            return {"change_type": "not-approved"}
+
+    result = InputAssistant(openai_key="configured", extractor=InvalidAdapter()).preview(
+        [{"id": "target", "summary": "희철이특팬미팅", "start": {"date": "2026-10-01"}}],
+        "2026-10-01 희철이특팬미팅 선겸 30만원 추가",
+    )
+    assert result["fallback"] is True
+    assert result["change"]["change_type"] == "person_add"

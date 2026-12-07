@@ -32,7 +32,7 @@ Google 키가 없으면 기본 동기화 요청은 `fixture` 모드로 동작합
 
 ## 환경 변수
 
-비밀번호, 주소, DB 경로, 캘린더 ID, 메일 수신 허용 목록, 폴링 간격은 모두 환경 변수로만 설정합니다. 일정 대상 기간은 시작일 기준 Asia/Seoul `2026-10-01 00:00` 이상, 종료일 다음날 `2027-01-01 00:00` 미만이며, 기본 환경 변수는 `OMG_EVENT_RANGE_START=2026-10-01`, `OMG_EVENT_RANGE_END=2026-12-31`입니다. 정산 월 선택지는 이 기간의 시작월부터 종료월까지 서버가 계산해 `/settlement/months` API로 반환하며, 정산 화면은 같은 API 응답만 표시합니다. `.env.example`에는 변수명만 있고 값은 없습니다. `ADMIN_PASSWORD`는 화면에 표시하지 않습니다. 메일 발송과 캘린더 쓰기는 시간당 제한을 적용합니다. `/assistant`는 `ADMIN_PASSWORD`로 보호되며 `VOICE_HOURLY_LIMIT`는 음성 요청에만 적용됩니다. `OPENAI_API_KEY`가 비어 있으면 텍스트 입력은 규칙 파서 fallback으로 처리하고, `OPENAI_MODEL`·`OPENAI_STT_MODEL`은 각각 구조화 추출·음성 인식 모델 선택에 사용합니다.
+비밀번호, 주소, DB 경로, 캘린더 ID, 메일 수신 허용 목록, 폴링 간격은 모두 환경 변수로만 설정합니다. 일정 대상 기간은 시작일 기준 Asia/Seoul `2026-10-01 00:00` 이상, 종료일 다음날 `2027-01-01 00:00` 미만이며, 기본 환경 변수는 `OMG_EVENT_RANGE_START=2026-10-01`, `OMG_EVENT_RANGE_END=2026-12-31`입니다. 정산 월 선택지는 이 기간의 시작월부터 종료월까지 서버가 계산해 `/settlement/months` API로 반환하며, 정산 화면은 같은 API 응답만 표시합니다. `.env.example`에는 변수명만 있고 값은 없습니다. `ADMIN_PASSWORD`는 화면에 표시하지 않습니다. 메일 발송과 캘린더 쓰기는 시간당 제한을 적용합니다. `/assistant`는 `ADMIN_PASSWORD`로 보호되며 `VOICE_HOURLY_LIMIT`는 음성 요청에만 적용됩니다. 입력 비서의 기본 LLM 공급자는 Gemini이며 `LLM_PROVIDER=gemini|openai`로 선택할 수 있습니다. `GEMINI_API_KEY`와 `GEMINI_MODEL`은 Gemini 텍스트·음성 경로에 사용하고, 키가 없거나 호출·JSON 검증에 실패하면 외부 호출 없이 규칙 파서 fallback을 사용합니다. OpenAI 경로는 `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_STT_MODEL`로 선택합니다. 키와 토큰은 `.env`에만 보관하며 커밋하지 않습니다.
 
 ## 공개용 배포 (별도 live 복사본)
 

@@ -6,12 +6,16 @@ adapters are injected by the API boundary so tests never make network calls.
 
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
 import os
 import re
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Protocol
+from urllib import error as url_error
+from urllib import request as url_request
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -79,6 +83,128 @@ class OpenAIExtractionAdapter:
         )
         content = response.choices[0].message.content or "{}"
         return parse_structured_change(decode_llm_json(content)).model_dump()
+
+
+def provider_from_environment() -> str:
+    """Return the configured provider, failing closed for typos."""
+    provider = os.getenv("LLM_PROVIDER", "gemini").strip().lower() or "gemini"
+    if provider not in {"gemini", "openai"}:
+        raise ValueError("LLM_PROVIDER must be one of: gemini, openai")
+    return provider
+
+
+_GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "change_type": {"type": "STRING"},
+        "fields": {"type": "OBJECT"},
+        "confidence": {"type": "OBJECT", "additionalProperties": {"type": "NUMBER"}},
+    },
+    "required": ["change_type", "fields", "confidence"],
+}
+
+
+def _gemini_generate(payload: dict[str, Any], *, api_key: str, model: str) -> dict[str, Any]:
+    """Call Gemini using stdlib HTTP; this function is replaced by fakes in tests."""
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent?key={api_key}"
+    )
+    request = url_request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with url_request.urlopen(request, timeout=30) as response:
+            value = json.loads(response.read().decode("utf-8"))
+    except (OSError, url_error.URLError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Gemini request failed") from exc
+    if not isinstance(value, dict):
+        raise RuntimeError("Gemini returned an invalid response")
+    return value
+
+
+def _gemini_text(response: dict[str, Any]) -> str:
+    try:
+        parts = response["candidates"][0]["content"]["parts"]
+        text = parts[0]["text"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("Gemini response did not contain text") from exc
+    if not isinstance(text, str):
+        raise ValueError("Gemini response text was invalid")
+    return text
+
+
+class GeminiAdapter:
+    """Gemini text/audio adapter with server-side schema validation."""
+
+    def __init__(self, api_key: str, model: str) -> None:
+        self.api_key = api_key
+        self.model = model
+
+    @staticmethod
+    def _payload(parts: list[dict[str, Any]], *, schema: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "responseSchema": schema,
+            },
+        }
+
+    def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        prompt = f"후보 일정: {candidates}\n입력: {text}\n구조화 변경만 JSON으로 반환하세요."
+        response = _gemini_generate(
+            self._payload([{"text": prompt}], schema=_GEMINI_RESPONSE_SCHEMA),
+            api_key=self.api_key,
+            model=self.model,
+        )
+        value = decode_llm_json(_gemini_text(response))
+        # The server, rather than the model, is authoritative for validation.
+        return parse_structured_change(value).model_dump()
+
+    def transcribe_and_extract(self, audio: bytes, *, filename: str) -> tuple[str, dict[str, Any]]:
+        mime_type = mimetypes.guess_type(filename)[0] or "audio/webm"
+        if filename.lower().endswith(".webm"):
+            mime_type = "audio/webm"
+        parts: list[dict[str, Any]] = [
+            {
+                "inlineData": {
+                    "mimeType": mime_type,
+                    "data": base64.b64encode(audio).decode("ascii"),
+                }
+            },
+            {
+                "text": (
+                    "음성을 받아쓰고 변경 추출을 JSON으로 반환하세요: "
+                    "transcript와 change 필드를 포함하세요."
+                )
+            },
+        ]
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "transcript": {"type": "STRING"},
+                "change": _GEMINI_RESPONSE_SCHEMA,
+            },
+            "required": ["transcript", "change"],
+        }
+        value = decode_llm_json(
+            _gemini_text(
+                _gemini_generate(
+                    self._payload(parts, schema=schema),
+                    api_key=self.api_key,
+                    model=self.model,
+                )
+            )
+        )
+        transcript = value.get("transcript")
+        change = value.get("change")
+        if not isinstance(transcript, str) or not isinstance(change, dict):
+            raise ValueError("Gemini audio response did not match the approved schema")
+        return transcript, parse_structured_change(change).model_dump()
 
 
 def parse_structured_change(value: dict[str, Any]) -> StructuredChange:
