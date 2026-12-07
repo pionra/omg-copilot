@@ -34,6 +34,21 @@ Google 키가 없으면 기본 동기화 요청은 `fixture` 모드로 동작합
 
 비밀번호, 주소, DB 경로, 캘린더 ID, 메일 수신 허용 목록, 폴링 간격은 모두 환경 변수로만 설정합니다. 일정 대상 기간은 시작일 기준 Asia/Seoul `2026-10-01 00:00` 이상, 종료일 다음날 `2027-01-01 00:00` 미만이며, 기본 환경 변수는 `OMG_EVENT_RANGE_START=2026-10-01`, `OMG_EVENT_RANGE_END=2026-12-31`입니다. 정산 월 선택지는 이 기간의 시작월부터 종료월까지 서버가 계산해 `/settlement/months` API로 반환하며, 정산 화면은 같은 API 응답만 표시합니다. `.env.example`에는 변수명만 있고 값은 없습니다. `ADMIN_PASSWORD`는 화면에 표시하지 않습니다. 메일 발송과 캘린더 쓰기는 시간당 제한을 적용합니다. `/assistant`는 `ADMIN_PASSWORD`로 보호되며 `VOICE_HOURLY_LIMIT`는 음성 요청에만 적용됩니다. 입력 비서의 기본 LLM 공급자는 Gemini이며 `LLM_PROVIDER=gemini|openai`로 선택할 수 있습니다. `GEMINI_API_KEY`와 `GEMINI_MODEL`은 Gemini 텍스트·음성 경로에 사용하고, 키가 없거나 호출·JSON 검증에 실패하면 외부 호출 없이 규칙 파서 fallback을 사용합니다. OpenAI 경로는 `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_STT_MODEL`로 선택합니다. 키와 토큰은 `.env`에만 보관하며 커밋하지 않습니다.
 
+### 입력 비서 사용법
+
+일정 보드의 `입력 비서` 링크 또는 `/assistant` 주소에서 관리자 비밀번호를 입력한 뒤 사용할 수 있습니다. 변경 내용을 텍스트로 입력하거나 음성 파일을 업로드·녹음하고, 받아쓰기 결과를 확인한 다음 `변경안 만들기`를 눌러 미리보기를 검토합니다. 승인 전에는 캘린더에 쓰지 않습니다.
+
+음성 기능을 사용하려면 `.env`에 아래 항목을 설정합니다. 실제 비밀번호와 API 키 값은 문서나 git에 기록하지 않습니다.
+
+```dotenv
+VOICE_INPUT_ENABLED=true
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=
+GEMINI_MODEL=
+```
+
+`ADMIN_PASSWORD`도 `.env`에 설정해야 `/assistant`의 음성 업로드와 변경안 미리보기를 사용할 수 있습니다. `GEMINI_API_KEY`가 없거나 음성 기능을 쓸 수 없어도 텍스트 규칙 파서 fallback으로 입력을 계속 검토할 수 있습니다.
+
 ## 공개용 배포 (별도 live 복사본)
 
 공개 실행은 개발 폴더가 아니라 기본 경로 `~/omg-live`에서만 합니다. 아래 순서를 그대로 실행하십시오. 실제 캘린더 쓰기·메일 발송은 이 문서에서 실행하지 않습니다.

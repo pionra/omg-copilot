@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -840,7 +840,7 @@ def voice_input(payload: VoiceInputRequest) -> dict[str, object]:
 
 @app.post("/input-assistant/audio")
 async def input_assistant_audio(
-    admin_password: str, audio: UploadFile = File(...)
+    admin_password: str = Form(...), audio: UploadFile = File(...)
 ) -> dict[str, object]:
     """Accept a MediaRecorder blob without persisting the binary audio."""
     if not admin_password_matches(admin_password):

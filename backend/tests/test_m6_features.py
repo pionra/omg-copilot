@@ -187,11 +187,44 @@ def test_audio_api_checks_hourly_limit_before_openai_stt(monkeypatch):
     with TestClient(app) as client:
         response = client.post(
             "/input-assistant/audio",
-            params={"admin_password": "admin-secret"},
+            data={"admin_password": "admin-secret"},
             files={"audio": ("recording.webm", b"audio", "audio/webm")},
         )
     assert response.status_code == 429
     assert ForbiddenSTT.calls == 0
+
+
+def test_audio_api_accepts_admin_password_as_multipart_form_field(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import _voice_service, app
+
+    class FakeGemini:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe_and_extract(self, audio, *, filename):
+            assert audio == b"fake audio"
+            assert filename == "recording.webm"
+            return "11월 21일 공연", {}
+
+    monkeypatch.setattr("app.main.GeminiAdapter", FakeGemini)
+    monkeypatch.setenv("ADMIN_PASSWORD", "admin-secret")
+    monkeypatch.setenv("VOICE_INPUT_ENABLED", "true")
+    monkeypatch.setenv("VOICE_HOURLY_LIMIT", "10")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    _voice_service._requests.clear()
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/input-assistant/audio",
+            data={"admin_password": "admin-secret"},
+            files={"audio": ("recording.webm", b"fake audio", "audio/webm")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["transcript"] == "11월 21일 공연"
 
 
 def test_agent_runs_api_projects_m3_m4_logs(monkeypatch):
