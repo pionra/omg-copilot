@@ -38,8 +38,8 @@ export default function SupplementPage({ params }: { params: { token: string } }
       const response = await fetch(`${API_BASE}/supplement/${encodeURIComponent(token)}/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw_text: text }) });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail ?? "승인할 수 없습니다.");
-      setData(current => current ? { ...current, status: "approved", approval: payload.approval, parsed: payload.parsed, raw_text: payload.raw_text } : current);
-      setMessage("보완 입력이 승인되어 앱 DB에 기록되었습니다. 캘린더에는 아직 반영하지 않습니다.");
+      setData(current => current ? { ...current, status: payload.status ?? "pending_approval", approval: payload.approval, parsed: payload.parsed, raw_text: payload.raw_text } : current);
+      setMessage("관리자 확인 후 캘린더에 반영됩니다");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "승인할 수 없습니다."); }
     finally { setBusy(false); }
   };
@@ -51,7 +51,7 @@ export default function SupplementPage({ params }: { params: { token: string } }
     <p className="eyebrow">OMG SUPPLEMENT · {data.stage}</p>
     <h1>일정 보완 입력</h1>
     <p className="subtitle">{data.event.title}</p>
-    <div className="supplement-status"><span className={`badge ${approved ? "status-확정" : "status-예정"}`}>{approved ? "승인 완료" : data.status === "responded" ? "미리보기" : "입력 대기"}</span><span>원문은 승인 결과와 함께 보존됩니다.</span></div>
+    <div className="supplement-status"><span className={`badge ${approved ? "status-확정" : "status-예정"}`}>{approved ? "승인 완료" : data.status === "responded" ? "미리보기" : data.status === "pending_approval" ? "관리자 확인 필요" : "입력 대기"}</span><span>원문은 승인 결과와 함께 보존됩니다.</span></div>
     {error && <div className="notice error" role="alert">{error}</div>}
     {message && <div className="notice success" role="status">{message}</div>}
     <section className="detail-card"><label htmlFor="supplement-text">보완 내용</label><textarea id="supplement-text" value={text} onChange={event => setText(event.target.value)} disabled={approved || busy} placeholder="예: 장소: 서울 상암\nTD: 추\n카메라: 3대" /><div className="supplement-actions"><button className="primary-button" onClick={() => void preview()} disabled={approved || busy || !text.trim()}>파싱 미리보기</button><button className="approve-button" onClick={() => void approve()} disabled={approved || busy || data.status !== "responded"}>승인</button></div></section>

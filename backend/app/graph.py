@@ -45,6 +45,8 @@ class GraphState(TypedDict, total=False):
     notification_everyone: list[str]
     notification_director_email: str
     notification_result: Any
+    reinspect_marked: bool
+    suppress_supplement_mail: bool
 
 
 def _event_id(state: GraphState) -> str:
@@ -82,6 +84,14 @@ def _orchestrator(state: GraphState) -> GraphState:
     event = state["event"]
     private = event.get("extendedProperties", {}).get("private", {})
     marked = isinstance(private, dict) and bool(private.get("omg_app_version"))
+    if marked and state.get("reinspect_marked"):
+        _log(
+            state,
+            "orchestrator",
+            {"event_id": _event_id(state)},
+            {"decision": "reinspect_app_change", "app_version": private.get("omg_app_version")},
+        )
+        return {**state, "nodes": ["orchestrator"], "suppress_supplement_mail": True}
     if marked:
         _log(
             state,
@@ -128,6 +138,18 @@ def _send_supplement(state: GraphState) -> GraphState:
     review = state["review"]
     service = state.get("mail_service")
     outcome = "not_configured"
+    if state.get("suppress_supplement_mail"):
+        _log(
+            state,
+            "supplement_request",
+            {"event_id": _event_id(state), "missing": review["missing"]},
+            {"decision": "suppressed_app_marked_change"},
+        )
+        return {
+            **state,
+            "nodes": [*state.get("nodes", []), "supplement_request"],
+            "mail_outcome": "suppressed",
+        }
     title = str(state["event"].get("summary", "(제목 없음)"))
     if title.rstrip().endswith(("-예정", "- 취소예정", "-취소예정")):
         outcome = "excluded"

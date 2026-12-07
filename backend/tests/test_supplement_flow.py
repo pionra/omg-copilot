@@ -1,6 +1,7 @@
 from fastapi.testclient import TestClient
 
 from app.main import _sync_store, app
+from app.supplements import build_change_proposal
 from app.sync import CALENDAR_ID, FixtureCalendarSource, SyncService
 
 
@@ -10,6 +11,35 @@ def _client_with_fixture() -> TestClient:
     path = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
     SyncService(FixtureCalendarSource(path), _sync_store, mode="fixture").sync(CALENDAR_ID)
     return TestClient(app)
+
+
+def test_supplement_examples_become_standard_field_changes_without_llm_math() -> None:
+    first = build_change_proposal(
+        {"summary": "공연-추", "location": "", "description": ""},
+        "소연 30만, 재윤 장비 포함 40만",
+        inputter="pm@example.test",
+    )
+    assert first["location"] == "소연(30).재윤(장비40)"
+    assert first["change_plan"]["location"]["before"] == ""
+    assert first["change_plan"]["location"]["after"] == "소연(30).재윤(장비40)"
+    assert first["input_original"] == "소연 30만, 재윤 장비 포함 40만"
+    assert first["status"] == "pending"
+
+    second = build_change_proposal(
+        {"summary": "공연-추", "location": "서울", "description": "기존"},
+        "세팅 12/18, 공연 12/19, 카메라 6대, 견적 2500",
+    )
+    assert "세팅일: 12/18" in second["description"]
+    assert "공연일: 12/19" in second["description"]
+    assert "카메라: 6대" in second["description"]
+    assert "견적: 2500" in second["description"]
+
+    uncertain = build_change_proposal(
+        {"summary": "공연-추", "location": "", "description": ""},
+        "견적 확인 필요",
+    )
+    assert uncertain["status"] == "needs_confirmation"
+    assert "확인 필요" in uncertain["description"]
 
 
 def test_supplement_link_preview_then_approval_preserves_raw_and_never_writes_calendar() -> None:
@@ -39,19 +69,21 @@ def test_supplement_link_preview_then_approval_preserves_raw_and_never_writes_ca
 
     approved = client.post(f"/supplement/{token}/approve", json={"raw_text": raw_text})
     assert approved.status_code == 200
-    assert approved.json()["status"] == "approved"
+    assert approved.json()["status"] == "pending_approval"
     assert approved.json()["raw_text"] == raw_text
-    assert approved.json()["approval"]["approved"] is True
+    assert approved.json()["approval"] is None
+    assert approved.json()["queue_id"]
+    assert approved.json()["message"] == "관리자 확인 후 캘린더에 반영됩니다"
 
     duplicate = client.post(f"/supplement/{token}/approve", json={"raw_text": raw_text})
     assert duplicate.status_code == 409
-    assert duplicate.json()["detail"] == "supplement already approved"
+    assert duplicate.json()["detail"] == "supplement already submitted for approval"
 
     stored = client.get(f"/supplement/{token}").json()
-    assert stored["status"] == "approved"
+    assert stored["status"] == "pending_approval"
     assert stored["raw_text"] == raw_text
     assert stored["parsed"] == approved.json()["parsed"]
-    assert stored["approval"]["approved"] is True
+    assert stored["approval"] is None
     assert approved.json()["calendar_writeback"] is False
 
 

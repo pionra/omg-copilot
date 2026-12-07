@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
@@ -25,7 +26,7 @@ from .mail import (
     people_email_map,
 )
 from .migrations import upgrade
-from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
+from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion, SupplementRequest
 from .parser import CalendarParser
 from .settlement import (
     allowed_settlement_months,
@@ -52,6 +53,7 @@ from .writeback import (
     ConfirmationQueue,
     GoogleCalendarWriter,
     InMemoryCalendarWriter,
+    admin_password_matches,
 )
 
 
@@ -172,7 +174,7 @@ async def lifespan(_app: FastAPI):
     if enabled:
         mode = os.getenv("SYNC_POLL_MODE", "fixture")
         source = (
-            FixtureCalendarSource(_FIXTURE_PATH) if mode == "fixture" else GoogleCalendarSource()
+            _fixture_source() if mode == "fixture" else GoogleCalendarSource()
         )
         sync_service = SyncService(source, _sync_store, mode=mode)
         # Fixture mode must be immediately useful after a clean clone.  Do not
@@ -215,12 +217,28 @@ app.add_middleware(
 _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
 _PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
+_fixture_overrides: dict[str, dict[str, object]] = {}
 upgrade(engine)
 _runtime_graph = build_graph()
 
 
+def _fixture_source() -> FixtureCalendarSource:
+    source = FixtureCalendarSource(_FIXTURE_PATH)
+    for event in getattr(source, "_events", []):
+        override = _fixture_overrides.get(str(event.get("id")))
+        if override:
+            event.update(override)
+    return source
+
+
 def _process_changed_event(event: dict[str, object]) -> None:
     """Dispatch one sync change without changing the sync adapter itself."""
+    private_properties: dict[str, object] = {}
+    extended_properties = event.get("extendedProperties")
+    if isinstance(extended_properties, dict) and isinstance(
+        extended_properties.get("private"), dict
+    ):
+        private_properties = extended_properties["private"]
     with SessionLocal() as session:
         state: dict[str, object] = {
             "event": event,
@@ -228,6 +246,7 @@ def _process_changed_event(event: dict[str, object]) -> None:
             "trigger_type": "calendar_sync",
             "mail_service": _runtime_mail_service,
             "mail_candidates": _mail_candidates(event),
+            "reinspect_marked": bool(private_properties.get("omg_app_version")),
         }
         change_type = event.get("change_type")
         if change_type in {"director_changed", "cancelled", "changed"}:
@@ -264,6 +283,7 @@ class SupplementLinkRequest(BaseModel):
 
 class SupplementTextRequest(BaseModel):
     raw_text: str
+    inputter: str = "보완 입력자"
 
 
 class SettlementAuthRequest(BaseModel):
@@ -284,6 +304,13 @@ class ConfirmationQueueRequest(BaseModel):
 class ConfirmationApprovalRequest(BaseModel):
     admin_password: str
     approved_by: str = "demo user"
+
+
+class ConfirmationDecisionRequest(BaseModel):
+    admin_password: str
+    decision: Literal["rejected", "deferred", "needs_confirmation"]
+    reason: str
+    decided_by: str = "demo user"
 
 
 class VoiceInputRequest(BaseModel):
@@ -522,6 +549,25 @@ def approve_confirmation_queue(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if result.status == "written":
+            supplement = session.scalar(
+                select(SupplementRequest).where(
+                    SupplementRequest.input_payload["queue_id"].as_string() == queue_id
+                )
+            )
+            if supplement is not None:
+                from datetime import UTC, datetime
+
+                supplement.status = "approved"
+                supplement.approved_at = datetime.now(UTC)
+                session.commit()
+            _fixture_overrides[event.google_event_id] = {
+                "summary": event.raw_title or "",
+                "location": event.raw_location or "",
+                "description": event.raw_description or "",
+                "etag": event.google_etag,
+                "extendedProperties": event.raw_extended_properties or {},
+            }
         return {
             "status": result.status,
             "queue_id": result.queue_id,
@@ -529,6 +575,24 @@ def approve_confirmation_queue(
             "edit_id": result.edit_id,
             "attempt_count": result.attempt_count,
         }
+
+
+@app.post("/confirmation-queue/{queue_id}/decision")
+def decide_confirmation_queue(
+    queue_id: str, payload: ConfirmationDecisionRequest
+) -> dict[str, object]:
+    """Record a non-writing administrator decision with its reason."""
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    with SessionLocal.begin() as session:
+        item = session.get(ConfirmationQueueItem, queue_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="confirmation queue item not found")
+        if item.status == "written":
+            raise HTTPException(status_code=409, detail="written queue item cannot be changed")
+        item.status = payload.decision
+        item.error_message = f"{payload.reason}; 결정자={payload.decided_by}"
+        return _queue_payload(item)
 
 
 @app.post("/supplement/links", status_code=201)
@@ -552,14 +616,14 @@ def preview_supplement_input(token: str, request: SupplementTextRequest) -> dict
 @app.post("/supplement/{token}/approve")
 def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict[str, object]:
     event = _supplement_event_from_request(token)
-    return approve_supplement(token, event, request.raw_text)
+    return approve_supplement(token, event, request.raw_text, inputter=request.inputter)
 
 
 @app.post("/sync")
 def sync_calendar(request: SyncRequest) -> dict[str, object]:
     """Run either the explicit fixture seam or the read-only OAuth source."""
     source = (
-        FixtureCalendarSource(_FIXTURE_PATH)
+        _fixture_source()
         if request.mode == "fixture"
         else GoogleCalendarSource()
     )

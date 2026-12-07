@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -15,7 +16,7 @@ from .config import settings
 from .contact_mask import mask_text, mask_value
 from .db import SessionLocal
 from .event_range import event_start
-from .models import CalendarEvent, CalendarSource, SupplementLink, SupplementRequest
+from .models import CalendarEvent, CalendarSource, EventVersion, SupplementLink, SupplementRequest
 
 LINK_TTL = timedelta(days=7)
 
@@ -53,10 +54,114 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def build_change_proposal(
+    raw_event: dict[str, Any], raw_text: str, *, inputter: str = "보완 입력자"
+) -> dict[str, Any]:
+    """Convert submitted prose into an approval-only SPEC 5 change plan.
+
+    Amounts are parsed here with deterministic regular expressions.  The
+    resulting calendar payload is deliberately separate from the audit plan so
+    metadata can never be written into Google Calendar by the M4 writer.
+    """
+    parsed = parse_supplement_text(raw_text)
+    before = {
+        "summary": str(raw_event.get("summary", "")),
+        "location": str(raw_event.get("location", "")),
+        "description": str(raw_event.get("description", "")),
+    }
+    after = dict(before)
+    evidence: list[str] = []
+    uncertain = False
+
+    title = parsed["fields"].get("제목") or parsed["fields"].get("title")
+    if isinstance(title, str) and title.strip():
+        after["summary"] = title.strip()
+        evidence.append("제목 라벨을 SPEC 5 제목 필드로 변환")
+
+    location = parsed["fields"].get("location")
+    money_people = re.findall(
+        r"([가-힣A-Za-z][가-힣A-Za-z0-9]*)\s*(?:(장비)\s*포함\s*)?(\d+)\s*만(?:원)?",
+        raw_text,
+    )
+    if money_people:
+        parts = [
+            f"{name}({('장비' if equipment else '')}{int(amount)})"
+            for name, equipment, amount in money_people
+        ]
+        after["location"] = ".".join(parts)
+        evidence.append("인원·만원 금액을 위치 표준 표기로 변환")
+    elif isinstance(location, str) and location.strip():
+        after["location"] = location.strip()
+        evidence.append("장소 라벨을 위치 필드로 변환")
+
+    description_lines: list[str] = []
+    labels = (("세팅", "세팅일"), ("공연", "공연일"), ("카메라", "카메라"), ("견적", "견적"))
+    for source, target in labels:
+        match = re.search(rf"{source}\s*[:：]?\s*([0-9]+(?:/[0-9]+)?(?:대|만원)?)", raw_text)
+        if match:
+            value = match.group(1)
+            description_lines.append(f"{target}: {value}")
+            evidence.append(f"{source} 값을 설명 표준 줄로 추가")
+        elif source in raw_text:
+            uncertain = True
+            description_lines.append(f"{target}: 확인 필요")
+    if "확인 필요" in raw_text:
+        uncertain = True
+    if description_lines:
+        existing = after["description"].strip()
+        suffix = "\n".join(description_lines)
+        after["description"] = f"{existing}\n{suffix}".strip() if existing else suffix
+
+    field_status = "needs_confirmation" if uncertain else "pending"
+    plan = {
+        field: {
+            "before": before[field],
+            "after": after[field],
+            "input_original": raw_text,
+            "evidence": evidence,
+            "inputter": inputter,
+            "status": field_status,
+        }
+        for field in ("summary", "location", "description")
+        if before[field] != after[field] or raw_text.strip()
+    }
+    return {
+        "summary": after["summary"],
+        "location": after["location"],
+        "description": after["description"],
+        "change_plan": plan,
+        "input_original": raw_text,
+        "inputter": inputter,
+        "status": field_status,
+    }
+
+
 def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
     event_id = str(raw.get("id", ""))
     event = session.scalar(select(CalendarEvent).where(CalendarEvent.google_event_id == event_id))
     if event:
+        if session.scalar(
+            select(EventVersion).where(EventVersion.calendar_event_id == event.id).limit(1)
+        ) is None:
+            from .parser import CalendarParser
+
+            session.add(
+                EventVersion(
+                    calendar_event_id=event.id,
+                    version_number=1,
+                    raw_snapshot={
+                        "summary": event.raw_title or "",
+                        "location": event.raw_location or "",
+                        "description": event.raw_description or "",
+                    },
+                    normalized_snapshot=CalendarParser().parse({"raw": raw})["normalized"],
+                    change_source="calendar_sync",
+                    changed_at=_now(),
+                    google_etag=event.google_etag,
+                    is_current=True,
+                )
+            )
+            session.flush()
         return event
     source = session.scalar(
         select(CalendarSource).where(CalendarSource.google_calendar_id == "fixture-calendar")
@@ -107,6 +212,26 @@ def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
         last_seen_at=_now(),
     )
     session.add(event)
+    session.flush()
+    from .parser import CalendarParser
+
+    normalized = CalendarParser().parse({"raw": raw})["normalized"]
+    session.add(
+        EventVersion(
+            calendar_event_id=event.id,
+            version_number=1,
+            raw_snapshot={
+                "summary": event.raw_title or "",
+                "location": event.raw_location or "",
+                "description": event.raw_description or "",
+            },
+            normalized_snapshot=normalized,
+            change_source="calendar_sync",
+            changed_at=_now(),
+            google_etag=event.google_etag,
+            is_current=True,
+        )
+    )
     session.flush()
     return event
 
@@ -178,9 +303,13 @@ def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str,
         "stage": request.stage,
         "raw_text": mask_text(input_payload["raw_text"]) if input_payload.get("raw_text") else None,
         "parsed": mask_value(input_payload.get("parsed")),
-        "approval": {"approved": True, "approved_at": request.approved_at.isoformat()}
-        if request.approved_at
-        else None,
+        "approval": {
+            "approved": request.status == "approved",
+            "approved_at": request.approved_at.isoformat(),
+        }
+        if request.approved_at else None,
+        "change_proposal": input_payload.get("change_proposal"),
+        "queue_id": input_payload.get("queue_id"),
         "expires_at": None,
     }
 
@@ -202,7 +331,11 @@ def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
             raise HTTPException(status_code=409, detail="supplement already approved")
         masked_text = mask_text(raw_text)
         parsed = parse_supplement_text(masked_text)
-        request.input_payload = {"raw_text": masked_text, "parsed": parsed}
+        request.input_payload = {
+            "raw_text": raw_text,
+            "masked_raw_text": masked_text,
+            "parsed": parsed,
+        }
         request.response_at = _now()
         request.status = "responded"
         session.commit()
@@ -214,7 +347,9 @@ def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
         }
 
 
-def approve(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, Any]:
+def approve(
+    token: str, raw_event: dict[str, Any], raw_text: str, *, inputter: str = "보완 입력자"
+) -> dict[str, Any]:
     if not raw_text.strip():
         raise HTTPException(status_code=422, detail="raw_text must not be empty")
     with SessionLocal() as session:
@@ -222,14 +357,47 @@ def approve(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
         if request.status == "approved":
             raise HTTPException(status_code=409, detail="supplement already approved")
         existing = request.input_payload or {}
-        if existing.get("raw_text") != mask_text(raw_text):
+        if existing.get("queue_id") and request.status in {
+            "pending_approval", "needs_confirmation"
+        }:
+            raise HTTPException(status_code=409, detail="supplement already submitted for approval")
+        if existing.get("raw_text") != raw_text:
             raise HTTPException(status_code=409, detail="preview required before approval")
-        request.approved_at = _now()
-        request.status = "approved"
-        link.used_at = request.approved_at
+        from .writeback import ConfirmationQueue
+
+        proposal = build_change_proposal(raw_event, raw_text, inputter=inputter)
+        source = session.scalar(
+            select(EventVersion)
+            .where(
+                EventVersion.calendar_event_id == request.calendar_event_id,
+                EventVersion.is_current.is_(True),
+            )
+            .order_by(EventVersion.version_number.desc())
+        )
+        if source is None:
+            raise HTTPException(status_code=409, detail="event version not found")
+        queue = ConfirmationQueue(session).enqueue(
+            request.calendar_event_id,
+            source.id,
+            proposal,
+            reason="보완 입력 승인 대기",
+        )
+        request.status = (
+            "needs_confirmation"
+            if proposal["status"] == "needs_confirmation"
+            else "pending_approval"
+        )
+        request.input_payload = {
+            **existing,
+            "raw_text": raw_text,
+            "masked_raw_text": mask_text(raw_text),
+            "change_proposal": proposal,
+            "queue_id": queue.id,
+        }
         session.commit()
         result = _payload(request, raw_event)
         result["calendar_writeback"] = False
+        result["message"] = "관리자 확인 후 캘린더에 반영됩니다"
         return result
 
 

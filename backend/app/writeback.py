@@ -116,7 +116,11 @@ class ConfirmationQueue:
         return list(
             self.session.scalars(
                 select(ConfirmationQueueItem)
-                .where(ConfirmationQueueItem.status.in_(("pending", "write_failed")))
+                .where(
+                    ConfirmationQueueItem.status.in_(
+                        ("pending", "write_failed", "needs_confirmation", "deferred")
+                    )
+                )
                 .order_by(ConfirmationQueueItem.created_at)
             )
         )
@@ -125,6 +129,11 @@ class ConfirmationQueue:
 def _admin_password_matches(candidate: str) -> bool:
     configured = os.getenv("ADMIN_PASSWORD")
     return bool(configured) and hmac.compare_digest(candidate, str(configured))
+
+
+def admin_password_matches(candidate: str) -> bool:
+    """Public, constant-time gate for non-writing queue decisions."""
+    return _admin_password_matches(candidate)
 
 
 def _diff(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -> dict[str, Any]:
@@ -169,7 +178,13 @@ class CalendarWritebackService:
         properties = {
             "private": {"omg_app_version": f"v{source.version_number + 1}", "omg_edit_id": edit_id}
         }
-        changes = deepcopy(item.proposed_changes)
+        # Supplement proposals carry an audit plan beside the three Calendar
+        # fields.  Never send that audit metadata to a provider.
+        changes = {
+            key: deepcopy(value)
+            for key, value in item.proposed_changes.items()
+            if key in {"summary", "location", "description"}
+        }
         changes["extendedProperties"] = properties
         try:
             if self.limiter is not None and not self.limiter.allow():
@@ -182,7 +197,7 @@ class CalendarWritebackService:
             self.session.commit()
             return self._result(item)
         after = deepcopy(before)
-        after.update(item.proposed_changes)
+        after.update({key: value for key, value in changes.items() if key != "extendedProperties"})
         after["extendedProperties"] = properties
         source.is_current = False
         version = EventVersion(
@@ -190,11 +205,18 @@ class CalendarWritebackService:
             version_number=source.version_number + 1,
             raw_snapshot=after,
             normalized_snapshot=source.normalized_snapshot,
-            diff=_diff(before, after, list(item.proposed_changes)),
-            change_source="agent_proposal_approved",
+            diff=_diff(before, after, [key for key in changes if key != "extendedProperties"]),
+            change_source=(
+                "supplement_input"
+                if "change_plan" in item.proposed_changes
+                else "agent_proposal_approved"
+            ),
             changed_at=datetime.now(UTC),
             approved_at=datetime.now(UTC),
-            reason=item.reason,
+            reason=(
+                f"{item.reason}; 입력자={item.proposed_changes.get('inputter', '알 수 없음')}; "
+                f"승인자={approved_by}"
+            ),
             google_etag=str(updated.get("etag", "")),
             app_edit_id=edit_id,
             is_current=True,

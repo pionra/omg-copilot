@@ -145,3 +145,43 @@ def test_app_marker_is_written_for_sync_deduplication(tmp_path, monkeypatch):
         )
         assert result.extended_properties["private"]["omg_app_version"] == "v2"
         assert result.extended_properties["private"]["omg_edit_id"] == result.edit_id
+
+
+def test_supplement_proposal_writes_only_calendar_fields_and_audits_inputter(tmp_path, monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "server-secret")
+    Session = _db(tmp_path)
+    writer = InMemoryCalendarWriter(
+        {
+            "google-event": {
+                "id": "google-event",
+                "summary": "공연-광",
+                "location": "서울",
+                "etag": "etag-1",
+            }
+        }
+    )
+    proposal = {
+        "location": "소연(30).재윤(장비40)",
+        "summary": "공연-광",
+        "description": "세팅일: 12/18",
+        "change_plan": {"location": {"before": "", "after": "소연(30).재윤(장비40)"}},
+        "input_original": "소연 30만, 재윤 장비 포함 40만",
+        "inputter": "pm@example.test",
+        "status": "pending",
+    }
+    with Session() as session:
+        _event(session)
+        item = ConfirmationQueue(session).enqueue(
+            "event", "version-1", proposal, reason="보완 입력"
+        )
+        result = CalendarWritebackService(session, writer).approve(
+            item.id, admin_password="server-secret", approved_by="admin@example.test"
+        )
+        assert result.status == "written"
+        assert writer.events["google-event"]["location"] == "소연(30).재윤(장비40)"
+        assert "change_plan" not in writer.events["google-event"]
+        version = session.scalar(select(EventVersion).where(EventVersion.version_number == 2))
+        assert version is not None
+        assert version.change_source == "supplement_input"
+        assert "입력자=pm@example.test" in (version.reason or "")
+        assert "승인자=admin@example.test" in (version.reason or "")

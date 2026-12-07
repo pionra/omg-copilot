@@ -40,13 +40,20 @@ CHANGE_SOURCES = (
     "app_correction",
     "input_assistant",
     "agent_proposal_approved",
+    "supplement_input",
     "rollback",
 )
 PERSON_TYPES = ("pm", "td", "freelancer", "internal", "vendor_contact", "director")
 VENDOR_KINDS = ("primary", "emergency")
 REQUEST_STAGES = ("intake", "td_assignment", "operations", "technical", "change_management")
-REQUEST_STATUSES = ("open", "sent", "responded", "approved", "dismissed")
-CONFIRMATION_STATUSES = ("pending", "approved", "rejected", "write_failed", "written")
+REQUEST_STATUSES = (
+    "open", "sent", "responded", "pending_approval", "approved", "rejected",
+    "deferred", "needs_confirmation", "dismissed",
+)
+CONFIRMATION_STATUSES = (
+    "pending", "approved", "rejected", "deferred", "needs_confirmation",
+    "write_failed", "written",
+)
 SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
 LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
 AGENT_NAMES = (

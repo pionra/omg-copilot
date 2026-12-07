@@ -73,6 +73,32 @@ def test_app_marked_event_is_version_only_and_not_reprocessed(tmp_path: Path):
     assert logs[0].output_summary["decision"] == "version_only"
 
 
+def test_sync_reinspects_app_marked_event_without_resending_supplement_mail(tmp_path: Path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'reinspect.sqlite'}")
+    upgrade(engine)
+    Session = sessionmaker(bind=engine)
+    raw = {
+        "id": "app-event-reinspect",
+        "summary": "공연-광",
+        "start": {"date": "2026-12-01"},
+        "end": {"date": "2026-12-02"},
+        "extendedProperties": {"private": {"omg_app_version": "v2", "omg_edit_id": "edit-1"}},
+    }
+    with Session() as session:
+        result = build_graph().invoke(
+            {
+                "event": raw,
+                "session": session,
+                "reinspect_marked": True,
+                "mail_service": None,
+            }
+        )
+        logs = session.scalars(select(AgentRun)).all()
+    assert "collector_parser" in result["nodes"]
+    assert result.get("mail_outcome") == "suppressed"
+    assert logs[-1].output_summary["decision"] == "suppressed_app_marked_change"
+
+
 def test_sync_poller_can_be_disabled_and_invokes_only_changed_events(monkeypatch):
     class Source:
         def __init__(self):
