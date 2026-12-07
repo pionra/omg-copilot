@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("settlement route protects access, shows empty state, and closes a month", async ({ page }) => {
   await page.route("**/settlement/auth", route => route.fulfill({ json: { status: "authenticated" } }));
+  await page.route("**/settlement/months", route => route.fulfill({ json: { months: ["2026-10", "2026-11", "2026-12"] } }));
   let closed = false;
   await page.route("**/settlement/2026-11", route => {
     if (route.request().resourceType() === "document") return route.continue();
@@ -22,10 +23,12 @@ test("settlement route protects access, shows empty state, and closes a month", 
   await expect(page.getByText("마감 완료")).toBeVisible();
   await expect(page.getByText("선겸").first()).toBeVisible();
   await expect(page.getByText("세금 미계산", { exact: true })).toBeVisible();
+  await expect(page.locator("#settlement-month option")).toHaveText(["2026-10", "2026-11", "2026-12"]);
 });
 
 test("settlement route renders an API error state", async ({ page }) => {
   await page.route("**/settlement/auth", route => route.fulfill({ status: 503, json: { detail: "settlement authentication unavailable" } }));
+  await page.route("**/settlement/months", route => route.fulfill({ json: { months: ["2026-10", "2026-11", "2026-12"] } }));
   await page.goto("/settlement/2026-11");
   await page.getByLabel("정산 비밀번호").fill("anything");
   await page.getByRole("button", { name: "인증하고 조회" }).click();

@@ -48,7 +48,7 @@ class EventRange:
 
     @classmethod
     def default(cls) -> "EventRange":
-        return cls.from_dates("2026-10-01", "2026-11-30")
+        return cls.from_dates("2026-10-01", "2026-12-31")
 
     def __contains__(self, value: object) -> bool:
         return isinstance(value, datetime) and self.start <= value < self.end
@@ -70,3 +70,14 @@ def filter_events(
         for event in events
         if (start := event_start(event)) is not None and start in event_range
     ]
+
+
+def settlement_months(event_range: EventRange) -> tuple[str, ...]:
+    """Return every calendar month touched by the inclusive date range."""
+    month = event_range.start.date().replace(day=1)
+    last = (event_range.end.date() - timedelta(days=1)).replace(day=1)
+    months: list[str] = []
+    while month <= last:
+        months.append(month.strftime("%Y-%m"))
+        month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return tuple(months)

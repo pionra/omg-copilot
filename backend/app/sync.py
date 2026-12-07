@@ -40,7 +40,7 @@ class SyncSnapshot:
     synced_at: str
     next_sync_token: str | None = None
     range_start: str = "2026-10-01"
-    range_end: str = "2026-11-30"
+    range_end: str = "2026-12-31"
 
     @property
     def count(self) -> int:
@@ -334,7 +334,7 @@ class FileSyncStore:
             synced_at=payload["synced_at"],
             next_sync_token=payload.get("next_sync_token"),
             range_start=payload.get("range_start", "2026-10-01"),
-            range_end=payload.get("range_end", "2026-11-30"),
+            range_end=payload.get("range_end", "2026-12-31"),
         )
 
     def has_snapshot(self) -> bool:

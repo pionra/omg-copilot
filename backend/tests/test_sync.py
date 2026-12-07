@@ -49,11 +49,11 @@ def test_file_store_read_back_has_same_snapshot(tmp_path: Path) -> None:
     SyncService(source, store).sync()
     loaded = store.load()
 
-    assert loaded.count == 152
-    assert len(loaded.events) == 152
+    assert loaded.count == 205
+    assert len(loaded.events) == 205
     assert {event["id"] for event in loaded.events} == loaded.event_ids
     payload = json.loads((tmp_path / "sync.json").read_text(encoding="utf-8"))
-    assert payload["count"] == 152
+    assert payload["count"] == 205
     assert payload["event_ids"] == sorted(loaded.event_ids)
 
 
@@ -82,13 +82,13 @@ def test_fixture_sync_api_returns_read_only_sync_result() -> None:
     body = response.json()
     assert body["status"] == "success"
     assert body["mode"] == "fixture"
-    assert body["count"] == 152
-    assert len(body["event_ids"]) == 152
+    assert body["count"] == 205
+    assert len(body["event_ids"]) == 205
     assert body["source_writes"] == 0
     snapshot = TestClient(app).get("/sync/snapshot")
     assert snapshot.status_code == 200
-    assert snapshot.json()["count"] == 152
-    assert len(snapshot.json()["parser_inputs"]) == 152
+    assert snapshot.json()["count"] == 205
+    assert len(snapshot.json()["parser_inputs"]) == 205
 
 
 def test_fixture_demo_populates_snapshot_during_startup(
@@ -100,7 +100,7 @@ def test_fixture_demo_populates_snapshot_during_startup(
         response = client.get("/board/events")
 
     assert response.status_code == 200
-    assert response.json()["total_count"] == 152
+    assert response.json()["total_count"] == 205
 
 
 def test_board_read_api_projects_fixture_and_filters_by_category() -> None:

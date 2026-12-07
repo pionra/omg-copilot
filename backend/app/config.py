@@ -61,10 +61,10 @@ def settings() -> Settings:
         mask_contacts=os.getenv("MASK_CONTACTS", "true").strip().lower()
         not in {"0", "false", "no", "off"},
         event_range_start=os.getenv("OMG_EVENT_RANGE_START", "2026-10-01"),
-        event_range_end=os.getenv("OMG_EVENT_RANGE_END", "2026-11-30"),
+        event_range_end=os.getenv("OMG_EVENT_RANGE_END", "2026-12-31"),
         event_range=EventRange.from_dates(
             os.getenv("OMG_EVENT_RANGE_START", "2026-10-01"),
-            os.getenv("OMG_EVENT_RANGE_END", "2026-11-30"),
+            os.getenv("OMG_EVENT_RANGE_END", "2026-12-31"),
         ),
         admin_email=os.getenv("ADMIN_EMAIL", ""),
         people_email_overrides=os.getenv("PEOPLE_EMAIL_OVERRIDES", ""),

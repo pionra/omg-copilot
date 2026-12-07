@@ -28,6 +28,7 @@ from .migrations import upgrade
 from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
 from .parser import CalendarParser
 from .settlement import (
+    allowed_settlement_months,
     close_period,
     settlement_token,
     validate_settlement_month,
@@ -355,6 +356,11 @@ def settlement_auth(request: SettlementAuthRequest, response: Response) -> dict[
         raise HTTPException(status_code=401, detail="invalid settlement password")
     response.set_cookie("omg_settlement", settlement_token(), httponly=True, samesite="strict")
     return {"status": "authenticated"}
+
+
+@app.get("/settlement/months")
+def settlement_months_options() -> dict[str, list[str]]:
+    return {"months": list(allowed_settlement_months())}
 
 
 @app.get("/settlement/{period_month}")

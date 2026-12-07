@@ -63,7 +63,7 @@ def test_env_example_has_names_without_values():
     assert expected <= names
     configured_defaults = {
         "OMG_EVENT_RANGE_START=2026-10-01",
-        "OMG_EVENT_RANGE_END=2026-11-30",
+        "OMG_EVENT_RANGE_END=2026-12-31",
         "MAIL_ADAPTER=fake",
     }
     assert all(

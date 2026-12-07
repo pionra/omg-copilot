@@ -11,14 +11,19 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .event_range import event_start
+from .event_range import event_start, settlement_months
 from .models import SettlementLine, SettlementPeriod
 
-ALLOWED_SETTLEMENT_MONTHS = ("2026-10", "2026-11")
+ALLOWED_SETTLEMENT_MONTHS = settlement_months(settings().event_range)
+
+
+def allowed_settlement_months() -> tuple[str, ...]:
+    """Read the current configured event window when validating or serving API."""
+    return settlement_months(settings().event_range)
 
 
 def validate_settlement_month(period_month: str) -> str:
-    if period_month not in ALLOWED_SETTLEMENT_MONTHS:
+    if period_month not in allowed_settlement_months():
         raise ValueError("settlement month is outside the configured event range")
     return period_month
 
