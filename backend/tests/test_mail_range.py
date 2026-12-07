@@ -1,0 +1,47 @@
+from app.mail import (
+    RecipientCandidate,
+    SupplementMailService,
+    group_missing_by_recipient,
+    people_email_map,
+    supplement_body,
+    supplement_link,
+)
+
+
+def test_mail_routes_owner_then_creator_then_admin_and_groups_duplicates() -> None:
+    missing = [
+        {"stage": 1, "item": "장소", "owner": "PM"},
+        {"stage": 2, "item": "TD", "owner": "TD"},
+        {"stage": 3, "item": "견적", "owner": "PM"},
+    ]
+    grouped = group_missing_by_recipient(
+        missing,
+        owner_emails={"PM": "pm@example.test", "TD": "td@example.test"},
+        creator_email="creator@example.test",
+        admin_email="admin@example.test",
+    )
+    assert list(grouped) == ["pm@example.test", "td@example.test"]
+    assert len(grouped["pm@example.test"]) == 2
+    assert SupplementMailService.group_recipients(
+        [RecipientCandidate("PM", "pm@example.test"), RecipientCandidate("PM", "pm@example.test")]
+    ) == {"pm@example.test": ["PM"]}
+
+
+def test_mail_body_contains_korean_date_stages_and_encoded_event_link(monkeypatch) -> None:
+    monkeypatch.setenv("MAIL_LINK_BASE_URL", "https://example.test/보완")
+    body = supplement_body(
+        event_title="공연-추",
+        start_date="2026-10-01",
+        missing=[{"stage": 1, "item": "장소"}],
+        event_id="event/id",
+    )
+    assert "공연-추" in body
+    assert "2026-10-01" in body
+    assert "장소" in body
+    assert "event%2Fid" in body
+    assert supplement_link("event/id").startswith("https://example.test/")
+
+
+def test_people_override_replaces_fixture_mailbox(monkeypatch) -> None:
+    monkeypatch.setenv("PEOPLE_EMAIL_OVERRIDES", '{"추":"safe@example.test"}')
+    assert people_email_map()["추"] == "safe@example.test"

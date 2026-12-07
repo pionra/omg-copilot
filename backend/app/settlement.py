@@ -10,7 +10,17 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from .config import settings
+from .event_range import event_start
 from .models import SettlementLine, SettlementPeriod
+
+ALLOWED_SETTLEMENT_MONTHS = ("2026-10", "2026-11")
+
+
+def validate_settlement_month(period_month: str) -> str:
+    if period_month not in ALLOWED_SETTLEMENT_MONTHS:
+        raise ValueError("settlement month is outside the configured event range")
+    return period_month
 
 
 def verify_settlement_password(password: str) -> bool:
@@ -33,8 +43,16 @@ def calculate_settlement(period_month: str, items: list[dict[str, Any]]) -> dict
     The parser may emit one person more than once for a multi-day event. Such
     entries are intentionally de-duplicated by event, payee, and kind.
     """
+    validate_settlement_month(period_month)
     grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
     for item in items:
+        if str(item.get("status", "")) in {"예정", "취소", "취소예정"}:
+            continue
+        raw_start = item.get("start")
+        if isinstance(raw_start, dict):
+            candidate = event_start({"start": raw_start})
+            if candidate is None or candidate not in settings().event_range:
+                continue
         amount = item.get("amount")
         if not isinstance(amount, int) or amount < 0:
             continue

@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+from app.event_range import EventRange, filter_events
 from app.main import app
 from app.sync import (
     CALENDAR_ID,
@@ -30,7 +31,8 @@ def test_fixture_sync_preserves_2000_events_and_event_ids() -> None:
 
     assert result.status == "success"
     assert result.mode == "fixture"
-    assert result.count == 2000
+    expected = filter_events(expected, EventRange.default())
+    assert result.count == len(expected)
     assert result.event_ids == {event["id"] for event in expected}
     assert {event["id"] for event in loaded.events} == result.event_ids
     assert loaded.events == expected
@@ -46,11 +48,11 @@ def test_file_store_read_back_has_same_snapshot(tmp_path: Path) -> None:
     SyncService(source, store).sync()
     loaded = store.load()
 
-    assert loaded.count == 2000
-    assert len(loaded.events) == 2000
+    assert loaded.count == 152
+    assert len(loaded.events) == 152
     assert {event["id"] for event in loaded.events} == loaded.event_ids
     payload = json.loads((tmp_path / "sync.json").read_text(encoding="utf-8"))
-    assert payload["count"] == 2000
+    assert payload["count"] == 152
     assert payload["event_ids"] == sorted(loaded.event_ids)
 
 
@@ -79,13 +81,13 @@ def test_fixture_sync_api_returns_read_only_sync_result() -> None:
     body = response.json()
     assert body["status"] == "success"
     assert body["mode"] == "fixture"
-    assert body["count"] == 2000
-    assert len(body["event_ids"]) == 2000
+    assert body["count"] == 152
+    assert len(body["event_ids"]) == 152
     assert body["source_writes"] == 0
     snapshot = TestClient(app).get("/sync/snapshot")
     assert snapshot.status_code == 200
-    assert snapshot.json()["count"] == 2000
-    assert len(snapshot.json()["parser_inputs"]) == 2000
+    assert snapshot.json()["count"] == 152
+    assert len(snapshot.json()["parser_inputs"]) == 152
 
 
 def test_fixture_demo_populates_snapshot_during_startup(
@@ -97,7 +99,7 @@ def test_fixture_demo_populates_snapshot_during_startup(
         response = client.get("/board/events")
 
     assert response.status_code == 200
-    assert response.json()["total_count"] == 2000
+    assert response.json()["total_count"] == 152
 
 
 def test_board_read_api_projects_fixture_and_filters_by_category() -> None:
@@ -175,12 +177,12 @@ class _FakeEvents:
         self.calls.append(kwargs)
         if kwargs.get("pageToken") is None:
             return _FakeRequest({
-                "items": [{"id": "live-1"}],
+                "items": [{"id": "live-1", "start": {"date": "2026-10-01"}}],
                 "nextPageToken": "events-page-2",
                 "nextSyncToken": "should-not-be-used-before-final-page",
             })
         return _FakeRequest({
-            "items": [{"id": "live-2"}],
+            "items": [{"id": "live-2", "start": {"date": "2026-11-30"}}],
             "nextSyncToken": "sync-123",
         })
 

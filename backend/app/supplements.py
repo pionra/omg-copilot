@@ -11,8 +11,10 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .contact_mask import mask_text, mask_value
 from .db import SessionLocal
+from .event_range import event_start
 from .models import CalendarEvent, CalendarSource, SupplementLink, SupplementRequest
 
 LINK_TTL = timedelta(days=7)
@@ -114,6 +116,11 @@ def create_link(raw_event: dict[str, Any], stage: str = "intake") -> dict[str, A
         raise HTTPException(status_code=404, detail="event not found")
     if stage not in {"intake", "td_assignment", "operations", "technical", "change_management"}:
         raise HTTPException(status_code=422, detail="invalid supplement stage")
+    title = str(raw_event.get("summary", ""))
+    if title.rstrip().endswith(("-예정", "-취소예정", "-취소")):
+        raise HTTPException(status_code=409, detail="event is excluded from supplement requests")
+    if event_start(raw_event) not in settings().event_range:
+        raise HTTPException(status_code=404, detail="event outside configured range")
     token = secrets.token_urlsafe(32)
     with SessionLocal() as session:
         event = _event_from_store(session, raw_event)

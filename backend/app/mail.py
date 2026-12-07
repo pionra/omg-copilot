@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from enum import StrEnum
 from typing import Any, Protocol, Sequence
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
@@ -18,6 +20,77 @@ from .models import NotificationDelivery
 from .rate_limit import RateLimiter
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+
+
+def people_email_map(path: str = "fixtures/master/people.json") -> dict[str, str]:
+    """Load synthetic people mailboxes, with explicit environment overrides."""
+    try:
+        payload = json.loads(open(path, encoding="utf-8").read())
+    except (OSError, json.JSONDecodeError):
+        payload = []
+    result = {
+        str(item.get("alias", item.get("name", ""))): str(item["email"])
+        for item in payload
+        if isinstance(item, dict) and isinstance(item.get("email"), str)
+    }
+    try:
+        overrides = json.loads(os.getenv("PEOPLE_EMAIL_OVERRIDES", "{}"))
+    except json.JSONDecodeError:
+        overrides = {}
+    if isinstance(overrides, dict):
+        result.update(
+            {str(key): str(value) for key, value in overrides.items() if isinstance(value, str)}
+        )
+    return result
+
+
+def supplement_link(event_id: str) -> str:
+    base = os.getenv("MAIL_LINK_BASE_URL", "").rstrip("/")
+    encoded = quote(event_id, safe="")
+    return f"{base}/supplement/{encoded}" if base else f"/supplement/{encoded}"
+
+
+def supplement_body(
+    *, event_title: str, start_date: str, missing: Sequence[dict[str, Any]], event_id: str
+) -> str:
+    grouped: dict[str, list[str]] = {}
+    for item in missing:
+        grouped.setdefault(str(item.get("stage", "")), []).append(str(item.get("item", "")))
+    lines = [f"일정: {event_title}", f"시작일(Asia/Seoul): {start_date}", "", "단계별 누락 항목:"]
+    for stage, items in grouped.items():
+        lines.append(f"- {stage}: {', '.join(dict.fromkeys(items))}")
+    lines.extend(["", f"보완 입력 링크: {supplement_link(event_id)}"])
+    return "\n".join(lines)
+
+
+def recipient_for_missing(
+    *, owner_email: str | None, creator_email: str | None, admin_email: str | None
+) -> str | None:
+    """Apply the SPEC priority for one missing item."""
+    for address in (owner_email, creator_email, admin_email):
+        if address and address.strip():
+            return address.strip().lower()
+    return None
+
+
+def group_missing_by_recipient(
+    missing: Sequence[dict[str, Any]],
+    *,
+    owner_emails: dict[str, str],
+    creator_email: str | None,
+    admin_email: str | None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Route each stage's items and merge duplicate recipients."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in missing:
+        address = recipient_for_missing(
+            owner_email=owner_emails.get(str(item.get("owner", ""))),
+            creator_email=creator_email,
+            admin_email=admin_email,
+        )
+        if address:
+            grouped.setdefault(address, []).append(item)
+    return grouped
 
 
 def allowlist_from_environment() -> set[str]:
@@ -60,6 +133,23 @@ class GmailApiMailAdapter:
         return message_id
 
 
+def gmail_adapter_from_environment() -> GmailApiMailAdapter:
+    """Build the real Gmail adapter from the existing gmail.send token."""
+    token_path = os.getenv("GOOGLE_CALENDAR_TOKEN_PATH", "backend/token.json")
+    try:
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build  # type: ignore[import-untyped]
+        credentials = Credentials.from_authorized_user_file(token_path, [GMAIL_SEND_SCOPE])
+        if not credentials.valid:
+            raise RuntimeError("gmail token is unavailable or expired")
+        service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        return GmailApiMailAdapter(service)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RuntimeError("gmail adapter is unavailable") from exc
+    except ImportError as exc:
+        raise RuntimeError("gmail dependencies are unavailable") from exc
+
+
 class DeliveryOutcome(StrEnum):
     SENT = "sent"
     BLOCKED = "blocked"
@@ -70,6 +160,7 @@ class DeliveryOutcome(StrEnum):
 class RecipientCandidate:
     source: str
     email: str | None
+    stage: int | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +200,16 @@ class SupplementMailService:
             if candidate.email and candidate.email.strip():
                 return RecipientCandidate(candidate.source, candidate.email.strip())
         return RecipientCandidate("none", None)
+
+    @staticmethod
+    def group_recipients(candidates: Sequence[RecipientCandidate]) -> dict[str, list[str]]:
+        """Group stage labels by the highest-priority unique recipient."""
+        groups: dict[str, list[str]] = {}
+        for candidate in candidates:
+            if candidate.email and candidate.email.strip():
+                address = candidate.email.strip().lower()
+                groups.setdefault(address, []).append(candidate.source)
+        return {address: list(dict.fromkeys(sources)) for address, sources in groups.items()}
 
     def send(
         self,

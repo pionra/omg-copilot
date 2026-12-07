@@ -76,7 +76,10 @@ def test_app_marked_event_is_version_only_and_not_reprocessed(tmp_path: Path):
 def test_sync_poller_can_be_disabled_and_invokes_only_changed_events(monkeypatch):
     class Source:
         def __init__(self):
-            self.events = [[{"id": "one", "summary": "x"}], [{"id": "one", "summary": "changed"}]]
+            self.events = [
+                [{"id": "one", "summary": "x", "start": {"date": "2026-10-01"}}],
+                [{"id": "one", "summary": "changed", "start": {"date": "2026-10-01"}}],
+            ]
             self.i = 0
         def fetch_events(self, calendar_id):
             value = self.events[min(self.i, 1)]

@@ -17,6 +17,8 @@ def test_sync_masks_nested_contacts_before_store(monkeypatch):
             "location": "서울 / 02 " + "1234 5678",
             "creator": {"email": "pionra@gmail.com"},
             "organizer": {"email": "staff@" + "private.example"},
+            "start": {"date": "2026-10-01"},
+            "end": {"date": "2026-10-01"},
         }]},
     )()
     store = MemorySyncStore()

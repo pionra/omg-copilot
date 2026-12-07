@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+from .event_range import EventRange
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -20,6 +22,11 @@ class Settings:
     mail_hourly_limit: int
     calendar_write_hourly_limit: int
     mask_contacts: bool
+    event_range_start: str
+    event_range_end: str
+    event_range: EventRange
+    admin_email: str
+    people_email_overrides: str
 
 
 def _float(name: str, default: float) -> float:
@@ -53,4 +60,12 @@ def settings() -> Settings:
         calendar_write_hourly_limit=_int("CALENDAR_WRITE_HOURLY_LIMIT", 100),
         mask_contacts=os.getenv("MASK_CONTACTS", "true").strip().lower()
         not in {"0", "false", "no", "off"},
+        event_range_start=os.getenv("OMG_EVENT_RANGE_START", "2026-10-01"),
+        event_range_end=os.getenv("OMG_EVENT_RANGE_END", "2026-11-30"),
+        event_range=EventRange.from_dates(
+            os.getenv("OMG_EVENT_RANGE_START", "2026-10-01"),
+            os.getenv("OMG_EVENT_RANGE_END", "2026-11-30"),
+        ),
+        admin_email=os.getenv("ADMIN_EMAIL", ""),
+        people_email_overrides=os.getenv("PEOPLE_EMAIL_OVERRIDES", ""),
     )

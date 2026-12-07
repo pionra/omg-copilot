@@ -61,8 +61,13 @@ def test_env_example_has_names_without_values():
         if "=" in line and not line.startswith("#")
     }
     assert expected <= names
+    configured_defaults = {
+        "OMG_EVENT_RANGE_START=2026-10-01",
+        "OMG_EVENT_RANGE_END=2026-11-30",
+        "MAIL_ADAPTER=fake",
+    }
     assert all(
-        line.endswith("=")
+        line.endswith("=") or line in configured_defaults
         for line in content.splitlines()
         if "=" in line and not line.startswith("#")
     )

@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 from .config import settings
 from .contact_mask import mask_value
+from .event_range import filter_events
 from .external_limits import calendar_write_limiter
 
 CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
@@ -37,6 +38,8 @@ class SyncSnapshot:
     event_ids: set[str]
     synced_at: str
     next_sync_token: str | None = None
+    range_start: str = "2026-10-01"
+    range_end: str = "2026-11-30"
 
     @property
     def count(self) -> int:
@@ -279,6 +282,9 @@ class MemorySyncStore:
     def has_snapshot(self) -> bool:
         return self._snapshot is not None
 
+    def clear(self) -> None:
+        self._snapshot = None
+
 
 class FileSyncStore:
     def __init__(self, path: Path) -> None:
@@ -294,6 +300,8 @@ class FileSyncStore:
             "count": snapshot.count,
             "event_ids": sorted(snapshot.event_ids),
             "events": snapshot.events,
+            "range_start": snapshot.range_start,
+            "range_end": snapshot.range_end,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(
@@ -323,10 +331,15 @@ class FileSyncStore:
             event_ids=event_ids,
             synced_at=payload["synced_at"],
             next_sync_token=payload.get("next_sync_token"),
+            range_start=payload.get("range_start", "2026-10-01"),
+            range_end=payload.get("range_end", "2026-11-30"),
         )
 
     def has_snapshot(self) -> bool:
         return self.path.is_file()
+
+    def clear(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 class SyncService:
@@ -348,14 +361,29 @@ class SyncService:
     def sync(self, calendar_id: str = CALENDAR_ID) -> SyncResult:
         if calendar_id != CALENDAR_ID:
             raise ValueError("only the exact test calendar is allowed")
+        configured = settings()
+        event_range = configured.event_range
+        previous = self.store.load() if self.store.has_snapshot() else None
+        range_changed = bool(
+            previous
+            and (
+                previous.range_start != event_range.start_date
+                or previous.range_end != event_range.end_date
+            )
+        )
+        if range_changed:
+            if hasattr(self.store, "clear"):
+                self.store.clear()  # type: ignore[attr-defined]
+            previous = None
+            if isinstance(self.source, GoogleCalendarSource):
+                self.source.sync_token = None
         if self.mode == "live" and isinstance(self.source, GoogleCalendarSource):
-            if self.store.has_snapshot() and self.source.sync_token is None:
-                self.source.sync_token = self.store.load().next_sync_token
-        events = self.source.fetch_events(calendar_id)
+            if previous and self.source.sync_token is None:
+                self.source.sync_token = previous.next_sync_token
+        events = filter_events(self.source.fetch_events(calendar_id), event_range)
         if self.mask_contacts:
             events = [mask_value(event) for event in events]
         event_ids = validate_events(events)
-        previous = self.store.load() if self.store.has_snapshot() else None
         previous_by_id = {event["id"]: event for event in previous.events} if previous else {}
         changed_events = [
             event for event in events
@@ -370,6 +398,8 @@ class SyncService:
             event_ids=event_ids,
             synced_at=synced_at,
             next_sync_token=next_sync_token,
+            range_start=event_range.start_date,
+            range_end=event_range.end_date,
         )
         self.store.save(snapshot)
         return SyncResult(

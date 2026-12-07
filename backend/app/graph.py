@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from typing import Any, TypedDict, cast
 
@@ -10,7 +11,12 @@ from sqlalchemy.orm import Session
 
 from .contracts import ParseOutput
 from .m6 import NotificationRouter
-from .mail import RecipientCandidate
+from .mail import (
+    RecipientCandidate,
+    group_missing_by_recipient,
+    people_email_map,
+    supplement_body,
+)
 from .models import AgentRun
 from .parser import CalendarParser
 from .review import review_event
@@ -122,15 +128,58 @@ def _send_supplement(state: GraphState) -> GraphState:
     review = state["review"]
     service = state.get("mail_service")
     outcome = "not_configured"
-    if service is not None:
-        result = service.send(
-            session=state.get("session"),
-            subject=f"보완 요청: {state['event'].get('summary', '(제목 없음)')}",
-            body="누락 항목: " + ", ".join(item["item"] for item in review["missing"]),
-            candidates=state.get("mail_candidates", []),
-            calendar_event_id=_event_id(state),
+    title = str(state["event"].get("summary", "(제목 없음)"))
+    if title.rstrip().endswith(("-예정", "- 취소예정", "-취소예정")):
+        outcome = "excluded"
+    elif service is not None:
+        start = state["event"].get("start", {})
+        start_value = (
+            start.get("dateTime", start.get("date", ""))
+            if isinstance(start, dict)
+            else start
         )
-        outcome = str(result.outcome)
+        normalized = state.get("parsed", {}).get("normalized", {})
+        owner_emails: dict[str, str] = {}
+        people = people_email_map()
+        pm = normalized.get("pm") if isinstance(normalized, dict) else None
+        if isinstance(pm, str) and people.get(pm):
+            owner_emails.update({"작성자(PM)": people[pm], "PM": people[pm]})
+        td = normalized.get("td", []) if isinstance(normalized, dict) else []
+        if isinstance(td, list) and td and isinstance(td[0], dict):
+            td_name = td[0].get("name")
+            if isinstance(td_name, str) and people.get(td_name):
+                owner_emails["TD"] = people[td_name]
+        creator = state["event"].get("creator", {})
+        creator_email = creator.get("email") if isinstance(creator, dict) else None
+        grouped = group_missing_by_recipient(
+            review["missing"],
+            owner_emails=owner_emails,
+            creator_email=creator_email if isinstance(creator_email, str) else None,
+            admin_email=os.getenv("ADMIN_EMAIL"),
+        )
+        if not grouped:
+            grouped = {"": review["missing"]}
+        outcomes: list[str] = []
+        for recipient, missing in grouped.items():
+            candidates = (
+                [RecipientCandidate("stage_owner", recipient)]
+                if recipient
+                else state.get("mail_candidates", [])
+            )
+            result = service.send(
+                session=state.get("session"),
+                subject=f"보완 요청: {title}",
+                body=supplement_body(
+                    event_title=title,
+                    start_date=str(start_value)[:10],
+                    missing=missing,
+                    event_id=_event_id(state),
+                ),
+                candidates=candidates,
+                calendar_event_id=_event_id(state),
+            )
+            outcomes.append(str(result.outcome))
+        outcome = "sent" if "sent" in outcomes else outcomes[-1]
     _log(
         state,
         "supplement_request",

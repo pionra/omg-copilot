@@ -18,14 +18,22 @@ from .external_limits import calendar_write_limiter
 from .graph import build_graph
 from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
+    MailAdapter,
     RecipientCandidate,
     SupplementMailService,
     allowlist_from_environment,
+    gmail_adapter_from_environment,
+    people_email_map,
 )
 from .migrations import upgrade
 from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
 from .parser import CalendarParser
-from .settlement import close_period, settlement_token, verify_settlement_password
+from .settlement import (
+    close_period,
+    settlement_token,
+    validate_settlement_month,
+    verify_settlement_password,
+)
 from .supplements import approve as approve_supplement
 from .supplements import create_link, read_link
 from .supplements import preview as preview_supplement
@@ -55,11 +63,27 @@ class _UnavailableMailAdapter:
 
 
 def _mail_service() -> SupplementMailService:
-    return SupplementMailService(_UnavailableMailAdapter(), allowlist_from_environment())
+    adapter: MailAdapter
+    if os.getenv("MAIL_ADAPTER", "fake").strip().lower() == "gmail":
+        adapter = gmail_adapter_from_environment()
+    else:
+        adapter = _UnavailableMailAdapter()
+    return SupplementMailService(adapter, allowlist_from_environment())
 
 
 def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
     candidates: list[RecipientCandidate] = []
+    people_path = (
+        str(_PEOPLE_PATH)
+        if "_PEOPLE_PATH" in globals()
+        else "fixtures/master/people.json"
+    )
+    people = people_email_map(people_path)
+    title = event.get("summary")
+    if isinstance(title, str) and "-" in title:
+        pm = title.rsplit("-", 1)[1].strip().split("(", 1)[0].split(".", 1)[0].strip()
+        if people.get(pm):
+            candidates.append(RecipientCandidate("PM", people[pm]))
     creator = event.get("creator")
     if isinstance(creator, dict) and isinstance(creator.get("email"), str):
         candidates.append(RecipientCandidate("creator", creator["email"]))
@@ -68,6 +92,9 @@ def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
         for attendee in attendees:
             if isinstance(attendee, dict) and isinstance(attendee.get("email"), str):
                 candidates.append(RecipientCandidate("attendee", attendee["email"]))
+    admin_email = os.getenv("ADMIN_EMAIL", "")
+    if admin_email:
+        candidates.append(RecipientCandidate("admin", admin_email))
     return candidates
 
 
@@ -333,6 +360,10 @@ def settlement_auth(request: SettlementAuthRequest, response: Response) -> dict[
 @app.get("/settlement/{period_month}")
 def settlement_period(period_month: str, request: Request) -> dict[str, object]:
     try:
+        validate_settlement_month(period_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
         authenticated = _settlement_authenticated(request)
     except RuntimeError as exc:
         raise HTTPException(
@@ -367,6 +398,10 @@ def close_settlement(
         ) from exc
     if not authenticated:
         raise HTTPException(status_code=401, detail="settlement authentication required")
+    try:
+        validate_settlement_month(period_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     with SessionLocal.begin() as session:
         try:
             result = close_period(session, period_month, payload.items)
@@ -565,6 +600,8 @@ def read_sync_snapshot() -> dict[str, object]:
         "mode": snapshot.mode,
         "calendar_id": snapshot.calendar_id,
         "count": snapshot.count,
+        "range_start": snapshot.range_start,
+        "range_end": snapshot.range_end,
         "event_ids": sorted(snapshot.event_ids),
         "events": snapshot.events,
         "parser_inputs": snapshot.parser_inputs,
