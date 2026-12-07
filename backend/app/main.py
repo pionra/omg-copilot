@@ -842,6 +842,7 @@ async def input_assistant_audio(
         raise HTTPException(status_code=404, detail="voice input disabled; use text input")
     try:
         _voice_service.limit = int(os.getenv("VOICE_HOURLY_LIMIT", "10"))
+        _voice_service.check_available(admin_password)
         raw_audio = await audio.read()
         if not os.getenv("OPENAI_API_KEY"):
             raise RuntimeError("OpenAI speech recognition is not configured; use text input")

@@ -128,7 +128,13 @@ def _rule_extract(text: str) -> dict[str, Any]:
         change_type = "person_remove"
     elif "장비" in text or "렌탈" in text or "차량" in text:
         change_type = "equipment" if "장비" in text else ("rental" if "렌탈" in text else "vehicle")
-    elif "날짜" in text or re.search(r"20\d{2}[./-]?\d{1,2}[./-]?\d{1,2}", text):
+    elif (
+        "날짜" in text
+        and not any(token in text for token in ("추가", "삭제", "제거", "교체"))
+    ) or (
+        re.search(r"20\d{2}[./-]?\d{1,2}[./-]?\d{1,2}", text)
+        and not any(token in text for token in ("추가", "삭제", "제거", "교체"))
+    ):
         change_type = "date"
     elif "취소" in text or "예정" in text:
         change_type = "status"
@@ -137,7 +143,15 @@ def _rule_extract(text: str) -> dict[str, Any]:
     else:
         change_type = "person_add" if "추가" in text else "memo"
     amount = re.search(r"(\d+)\s*만(?:원)?", text)
-    names = re.findall(r"[가-힣]{2,4}", text)
+    ignored_names = {
+        "추가", "삭제", "제거", "교체", "변경", "날짜", "만원",
+        "예정", "취소", "메모", "비고",
+    }
+    names = [
+        name
+        for name in re.findall(r"[가-힣]{2,4}", text)
+        if name not in ignored_names
+    ]
     fields: dict[str, Any] = {"text": text}
     if names:
         fields["person"] = names[-1]

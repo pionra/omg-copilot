@@ -5,6 +5,7 @@ import pytest
 from app.input_assistant import (
     InputAssistant,
     StructuredChange,
+    _rule_extract,
     candidate_events,
     parse_structured_change,
 )
@@ -40,6 +41,21 @@ def test_structured_schema_rejects_unknown_change_type_and_exposes_confidence():
     assert change.needs_confirmation == ["amount_manwon"]
     with pytest.raises(ValueError):
         parse_structured_change({"change_type": "payment"})
+
+
+def test_rule_parser_prefers_person_add_when_date_token_is_context():
+    text = "2026-10-01 희철이특팬미팅 선겸 30만원 추가"
+    change = _rule_extract(text)
+    assert change["change_type"] == "person_add"
+    assert change["fields"]["person"] == "선겸"
+    assert change["fields"]["amount_manwon"] == 30
+    assert change["fields"]["date"] == "2026-10-01"
+    preview = InputAssistant(openai_key="").preview(
+        [{"id": "target", "summary": "희철이특팬미팅", "start": {"date": "2026-10-01"}}],
+        text,
+    )
+    assert preview["change"]["change_type"] == "person_add"
+    assert preview["after"]["location"] == "선겸(30)"
 
 
 def test_text_without_openai_uses_rule_fallback_and_never_writes_before_approval():

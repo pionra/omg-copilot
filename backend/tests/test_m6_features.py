@@ -162,6 +162,38 @@ def test_voice_api_is_disabled_without_feature_flag_and_requires_admin(monkeypat
         assert response.json()["transcript"] == "공연"
 
 
+def test_audio_api_checks_hourly_limit_before_openai_stt(monkeypatch):
+    import openai
+    from fastapi.testclient import TestClient
+
+    from app.main import _voice_service, app
+
+    class ForbiddenSTT:
+        calls = 0
+
+        def __init__(self, *args, **kwargs):
+            ForbiddenSTT.calls += 1
+
+        @property
+        def audio(self):
+            raise AssertionError("STT must not be called when rate limited")
+
+    monkeypatch.setattr(openai, "OpenAI", ForbiddenSTT)
+    monkeypatch.setenv("ADMIN_PASSWORD", "admin-secret")
+    monkeypatch.setenv("VOICE_INPUT_ENABLED", "true")
+    monkeypatch.setenv("VOICE_HOURLY_LIMIT", "0")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    _voice_service._requests.clear()
+    with TestClient(app) as client:
+        response = client.post(
+            "/input-assistant/audio",
+            params={"admin_password": "admin-secret"},
+            files={"audio": ("recording.webm", b"audio", "audio/webm")},
+        )
+    assert response.status_code == 429
+    assert ForbiddenSTT.calls == 0
+
+
 def test_agent_runs_api_projects_m3_m4_logs(monkeypatch):
     from fastapi.testclient import TestClient
 

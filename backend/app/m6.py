@@ -87,6 +87,19 @@ class VoiceInputService:
         self.limit = limit
         self._requests: dict[str, deque[datetime]] = defaultdict(deque)
 
+    def check_available(self, admin_password: str, *, now: datetime | None = None) -> None:
+        """Validate auth and the hourly budget without consuming a request."""
+        configured = os.getenv("ADMIN_PASSWORD")
+        if not configured or not hmac.compare_digest(admin_password, configured):
+            raise PermissionError("invalid administrator password")
+        current = now or datetime.now(UTC)
+        bucket = self._requests["admin"]
+        cutoff = current - timedelta(hours=1)
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= self.limit:
+            raise VoiceRateLimitError("voice input hourly limit exceeded")
+
     def transcribe(
         self, admin_password: str, audio_text: str, *, now: datetime | None = None
     ) -> str:
