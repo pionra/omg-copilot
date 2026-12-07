@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
 type Supplement = { status: string; stage: string; event: { title: string; date: unknown }; raw_text: string | null; parsed: Record<string, unknown> | null; approval: { approved: boolean } | null };
 
 export default function SupplementPage({ params }: { params: { token: string } }) {
