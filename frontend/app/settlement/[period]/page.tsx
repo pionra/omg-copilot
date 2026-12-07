@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+// Browser calls use Next's same-origin proxy by default. The proxy reads the
+// documented root API_BASE_URL and forwards these requests to the backend.
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
 type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string };
 type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[] };
 type Period = { period_month: string; status: string; snapshot: Snapshot | null };
