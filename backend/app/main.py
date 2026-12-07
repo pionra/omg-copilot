@@ -18,7 +18,6 @@ from .external_limits import calendar_write_limiter
 from .graph import build_graph
 from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
-    MailAdapter,
     RecipientCandidate,
     SupplementMailService,
     allowlist_from_environment,
@@ -63,12 +62,13 @@ class _UnavailableMailAdapter:
 
 
 def _mail_service() -> SupplementMailService:
-    adapter: MailAdapter
     if os.getenv("MAIL_ADAPTER", "fake").strip().lower() == "gmail":
-        adapter = gmail_adapter_from_environment()
-    else:
-        adapter = _UnavailableMailAdapter()
-    return SupplementMailService(adapter, allowlist_from_environment())
+        return SupplementMailService(
+            None,
+            allowlist_from_environment(),
+            adapter_factory=gmail_adapter_from_environment,
+        )
+    return SupplementMailService(_UnavailableMailAdapter(), allowlist_from_environment())
 
 
 def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:

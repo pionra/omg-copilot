@@ -5,10 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol, Sequence
 from urllib.parse import quote
 
@@ -17,6 +19,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .contact_mask import mask_text
 from .models import NotificationDelivery
+from .oauth import TokenRefreshError, refresh_if_expired
 from .rate_limit import RateLimiter
 
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
@@ -137,17 +140,21 @@ def gmail_adapter_from_environment() -> GmailApiMailAdapter:
     """Build the real Gmail adapter from the existing gmail.send token."""
     token_path = os.getenv("GOOGLE_CALENDAR_TOKEN_PATH", "backend/token.json")
     try:
+        from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build  # type: ignore[import-untyped]
         credentials = Credentials.from_authorized_user_file(token_path, [GMAIL_SEND_SCOPE])
+        credentials = refresh_if_expired(credentials, Path(token_path), Request)
         if not credentials.valid:
-            raise RuntimeError("gmail token is unavailable or expired")
+            raise TokenRefreshError("token_expired")
         service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
         return GmailApiMailAdapter(service)
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise RuntimeError("gmail adapter is unavailable") from exc
+    except TokenRefreshError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise TokenRefreshError("token_missing") from exc
     except ImportError as exc:
-        raise RuntimeError("gmail dependencies are unavailable") from exc
+        raise TokenRefreshError("gmail_connection_failed") from exc
 
 
 class DeliveryOutcome(StrEnum):
@@ -188,9 +195,14 @@ class SupplementMailService:
     """Route a supplement request and persist a non-sensitive delivery record."""
 
     def __init__(
-        self, adapter: MailAdapter, allowlist: set[str], limiter: RateLimiter | None = None
+        self,
+        adapter: MailAdapter | None,
+        allowlist: set[str],
+        limiter: RateLimiter | None = None,
+        adapter_factory: Callable[[], MailAdapter] | None = None,
     ) -> None:
         self._adapter = adapter
+        self._adapter_factory = adapter_factory
         self._allowlist = {address.strip().lower() for address in allowlist if address.strip()}
         self._limiter = limiter or RateLimiter(settings().mail_hourly_limit)
 
@@ -244,7 +256,17 @@ class SupplementMailService:
             outcome = DeliveryOutcome.BLOCKED
         else:
             try:
-                record.provider_message_id = self._adapter.send(recipient, subject, body)
+                adapter = self._adapter
+                if adapter is None and self._adapter_factory is not None:
+                    adapter = self._adapter_factory()
+                    self._adapter = adapter
+                if adapter is None:
+                    raise RuntimeError("mail adapter unavailable")
+                record.provider_message_id = adapter.send(recipient, subject, body)
+            except TokenRefreshError as exc:
+                record.delivery_status = "failed"
+                record.error_message = exc.reason
+                outcome = DeliveryOutcome.FAILED
             except Exception:
                 record.delivery_status = "failed"
                 record.error_message = "provider_error"

@@ -13,6 +13,7 @@ from app.mail import (
     allowlist_from_environment,
 )
 from app.models import Base, NotificationDelivery
+from app.oauth import TokenRefreshError
 
 
 @dataclass
@@ -156,3 +157,64 @@ def test_provider_failure_is_recorded_without_exposing_provider_details() -> Non
         assert delivery.delivery_status == "failed"
         assert delivery.recipient_email == "o***r@example.test"
         assert delivery.error_message == "provider_error"
+
+
+def test_lazy_adapter_refreshes_only_when_a_message_is_sent() -> None:
+    created = []
+
+    def factory():
+        created.append(True)
+        return FakeAdapter()
+
+    service = SupplementMailService(
+        None, {"owner@example.test"}, adapter_factory=factory  # type: ignore[arg-type]
+    )
+    assert created == []
+    with make_session() as session:
+        result = service.send(
+            session=session,
+            subject="보완 요청",
+            body="누락 항목",
+            candidates=candidates(),
+            calendar_event_id="event-1",
+        )
+    assert result.outcome is DeliveryOutcome.SENT
+    assert created == [True]
+
+
+def test_token_refresh_failure_is_recorded_with_safe_reason_code() -> None:
+    def factory():
+        raise TokenRefreshError("token_refresh_failed")
+
+    with make_session() as session:
+        result = SupplementMailService(
+            None, {"owner@example.test"}, adapter_factory=factory  # type: ignore[arg-type]
+        ).send(
+            session=session,
+            subject="보완 요청",
+            body="누락 항목",
+            candidates=candidates(),
+            calendar_event_id="event-1",
+        )
+        delivery = session.scalar(select(NotificationDelivery))
+
+    assert result.outcome is DeliveryOutcome.FAILED
+    assert delivery is not None
+    assert delivery.delivery_status == "failed"
+    assert delivery.error_message == "token_refresh_failed"
+
+
+def test_gmail_adapter_is_not_created_during_application_import(monkeypatch) -> None:
+    monkeypatch.setenv("MAIL_ADAPTER", "gmail")
+    import app.main as main_module
+
+    calls = []
+
+    def factory():
+        calls.append(True)
+        raise AssertionError("Gmail must connect only at send time")
+
+    monkeypatch.setattr(main_module, "gmail_adapter_from_environment", factory)
+    service = main_module._mail_service()
+    assert calls == []
+    assert service._adapter is None  # type: ignore[attr-defined]

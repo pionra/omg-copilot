@@ -18,6 +18,7 @@ from .config import settings
 from .contact_mask import mask_value
 from .event_range import filter_events
 from .external_limits import calendar_write_limiter
+from .oauth import TokenRefreshError, refresh_if_expired, save_credentials
 
 CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
 
@@ -147,9 +148,11 @@ class GoogleCalendarSource:
         credentials = None
         if self.token_path.is_file():
             credentials = Credentials.from_authorized_user_file(str(self.token_path), self.SCOPES)
-        if credentials and credentials.expired and credentials.refresh_token:
-            credentials.refresh(Request())
+        if credentials:
+            credentials = refresh_if_expired(credentials, self.token_path, Request)
         if not credentials or not credentials.valid:
+            if self.token_path.is_file():
+                raise TokenRefreshError("token_expired")
             flow = InstalledAppFlow.from_client_secrets_file(
                 str(self.credentials_path), self.SCOPES
             )
@@ -159,8 +162,7 @@ class GoogleCalendarSource:
                 raise OAuthApprovalRequiredError(
                     "oauth-approval-required: complete the browser consent flow"
                 ) from exc
-            self.token_path.parent.mkdir(parents=True, exist_ok=True)
-            self.token_path.write_text(credentials.to_json(), encoding="utf-8")
+            save_credentials(credentials, self.token_path)
         return build("calendar", "v3", credentials=credentials, cache_discovery=False)
 
     def _resolve_calendar(self, requested_id: str) -> str:

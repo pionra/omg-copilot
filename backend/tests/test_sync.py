@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 import app.main as main_module
 from app.event_range import EventRange, filter_events
 from app.main import app
+from app.oauth import TokenRefreshError, refresh_if_expired
 from app.sync import (
     CALENDAR_ID,
     ConnectionRequiredError,
@@ -261,3 +262,35 @@ def test_google_source_uses_events_when_calendar_list_would_be_forbidden() -> No
 
     assert [event["id"] for event in source.fetch_events(CALENDAR_ID)] == ["live-1", "live-2"]
     assert len(fake.events_api.calls) == 2
+
+
+class _RefreshableCredentials:
+    expired = True
+
+    def __init__(self) -> None:
+        self.refresh_token: str | None = "refresh-present-but-never-printed"
+        self.access_token = "old"
+        self.expiry = "old-expiry"
+
+    def refresh(self, request: object) -> None:
+        self.access_token = "new"
+        self.expiry = "new-expiry"
+
+    def to_json(self) -> str:
+        return json.dumps({"token": self.access_token, "expiry": self.expiry})
+
+
+def test_expired_calendar_credentials_refresh_and_save_with_owner_only_mode(tmp_path: Path) -> None:
+    path = tmp_path / "token.json"
+    credentials = _RefreshableCredentials()
+    refresh_if_expired(credentials, path, lambda: object())
+
+    assert json.loads(path.read_text()) == {"token": "new", "expiry": "new-expiry"}
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_expired_credentials_without_refresh_token_have_safe_reason() -> None:
+    credentials = _RefreshableCredentials()
+    credentials.refresh_token = None
+    with pytest.raises(TokenRefreshError, match="token_missing"):
+        refresh_if_expired(credentials, Path("unused-token.json"), lambda: object())
