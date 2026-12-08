@@ -5,8 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 // Browser calls use Next's same-origin proxy by default. The proxy reads the
 // documented root API_BASE_URL and forwards these requests to the backend.
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
-type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string };
-type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[] };
+type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string; evidence?: { title?: string; start?: string; link?: string; version?: string } };
+type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[]; equipment_total_manwon?: number; vendor_total_manwon?: number; needs_review?: { reason?: string; title?: string }[]; excluded_event_count?: number; post_close_changed?: boolean };
 type Period = { period_month: string; status: string; snapshot: Snapshot | null };
 
 function won(value: number | undefined) { return `${(value ?? 0).toLocaleString("ko-KR")}만원`; }
@@ -17,7 +17,7 @@ export default function SettlementPage({ params }: { params: { period: string } 
   const [authenticated, setAuthenticated] = useState(false);
   const [data, setData] = useState<Period | null>(null);
   const [months, setMonths] = useState<string[]>([]);
-  const [items, setItems] = useState('[{"event_id":"<calendar_event_id>","version_id":"<event_version_id>","version_number":1,"person_id":"<person_id>","amount":0,"kind":"freelance_labor"}]');
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -53,9 +53,7 @@ export default function SettlementPage({ params }: { params: { period: string } 
   async function closeMonth(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const parsed: unknown = JSON.parse(items);
-      if (!Array.isArray(parsed)) throw new Error("정산 입력은 배열이어야 합니다.");
-      const response = await fetch(`${API_BASE}/settlement/${encodeURIComponent(period)}/close`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ items: parsed }) });
+      const response = await fetch(`${API_BASE}/settlement/${encodeURIComponent(period)}/close`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({}) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail ?? "월 마감에 실패했습니다.");
       setData({ period_month: period, status: payload.status, snapshot: payload.snapshot });
@@ -71,12 +69,13 @@ export default function SettlementPage({ params }: { params: { period: string } 
       {error && <div className="notice error" role="alert">{error}</div>}
       {!snapshot && <section className="notice" role="status"><strong>아직 마감되지 않은 월입니다</strong><p>정산 입력을 확인한 뒤 월 마감을 실행하세요.</p></section>}
       {snapshot && <SettlementSummary snapshot={snapshot} />}
-      {data?.status !== "closed" && <form className="settlement-card close-form" onSubmit={closeMonth}><div><h2>월 마감 승인</h2><p>마감 시 계산에 사용한 입력과 이벤트 버전을 스냅샷으로 저장합니다.</p></div><label htmlFor="settlement-input">정산 입력 JSON</label><textarea id="settlement-input" value={items} onChange={event => setItems(event.target.value)} spellCheck={false} /><button type="submit" disabled={busy}>{busy ? "처리 중…" : "월 마감"}</button></form>}
+      {snapshot?.post_close_changed && <div className="notice error" role="alert">마감 후 변경</div>}
+      {data?.status !== "closed" && <form className="settlement-card close-form" onSubmit={closeMonth}><div><h2>월 마감 승인</h2><p>서버가 동기화된 캘린더를 다시 계산해 이벤트 버전과 함께 저장합니다.</p></div><button type="submit" disabled={busy}>{busy ? "처리 중…" : "월 마감"}</button></form>}
     </>}
   </main>;
 }
 
 function SettlementSummary({ snapshot }: { snapshot: Snapshot }) {
   const people = Object.entries(snapshot.by_person ?? {});
-  return <section aria-label="정산 결과"><div className="settlement-metrics"><div><span>총 정산액</span><strong>{won(snapshot.total_amount_manwon)}</strong></div><div><span>세금</span><strong>0만원</strong><small>세금 미계산</small></div><div><span>확인 필요</span><strong>{(snapshot.lines ?? []).length}건</strong></div></div><section className="settlement-card"><h2>사람별 합계</h2>{people.length ? <div className="people-list">{people.map(([person, amount]) => <div className="person-row" key={person}><strong>{person}</strong><span>{won(amount)}</span></div>)}</div> : <p className="muted">정산 대상이 없습니다.</p>}</section><section className="settlement-card"><h2>정산 내역</h2>{(snapshot.lines ?? []).length ? <div className="line-list">{snapshot.lines?.map((line, index) => <div className="line-row" key={`${line.event_id}-${line.person_id ?? line.vendor_id}-${index}`}><div><strong>{line.person ?? line.person_id ?? line.vendor_id ?? "미지정"}</strong><small>{line.event_id ?? "이벤트 없음"} · {line.kind ?? "기타"}</small></div><span>{won(line.amount_manwon)} · v{line.version_number ?? "-"}</span></div>)}</div> : <p className="muted">내역이 없습니다.</p>}</section></section>;
+  return <section aria-label="정산 결과"><div className="settlement-metrics"><div><span>총 정산액</span><strong>{won(snapshot.total_amount_manwon)}</strong></div><div><span>장비비</span><strong>{won(snapshot.equipment_total_manwon)}</strong></div><div><span>업체비</span><strong>{won(snapshot.vendor_total_manwon)}</strong></div><div><span>세금</span><strong>0만원</strong><small>세금 미계산</small></div><div><span>확인 필요</span><strong>{(snapshot.needs_review ?? []).length}건</strong></div></div><section className="settlement-card"><h2>사람별 합계</h2>{people.length ? <div className="people-list">{people.map(([person, amount]) => <div className="person-row" key={person}><strong>{person}</strong><span>{won(amount)}</span></div>)}</div> : <p className="muted">정산 대상이 없습니다.</p>}</section><section className="settlement-card"><h2>근거 일정</h2>{(snapshot.lines ?? []).length ? <div className="line-list">{snapshot.lines?.map((line, index) => <div className="line-row" key={`${line.event_id}-${line.person_id ?? line.vendor_id}-${index}`}><div><strong>{line.person ?? line.person_id ?? line.vendor_id ?? "미지정"}</strong><small>{line.evidence?.title ?? line.event_id ?? "이벤트 없음"} · {line.evidence?.start ?? "날짜 없음"}</small></div><span>{won(line.amount_manwon)} · {line.evidence?.version ?? line.version_number ?? "-"}</span></div>)}</div> : <p className="muted">내역이 없습니다.</p>}</section></section>;
 }

@@ -40,7 +40,7 @@ from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion
 from .parser import CalendarParser
 from .settlement import (
     allowed_settlement_months,
-    close_period,
+    calculate_settlement_from_events,
     settlement_token,
     validate_settlement_month,
     verify_settlement_password,
@@ -297,7 +297,7 @@ class SettlementAuthRequest(BaseModel):
 
 
 class SettlementCloseRequest(BaseModel):
-    items: list[dict[str, object]]
+    items: list[dict[str, object]] = []
 
 
 class ConfirmationQueueRequest(BaseModel):
@@ -448,10 +448,38 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
         period = session.scalar(
             select(SettlementPeriod).where(SettlementPeriod.period_month == period_month)
         )
+        snapshot = period.calculation_snapshot if period and period.status == "closed" else None
+        if snapshot is None:
+            try:
+                events = _sync_store.load().events
+            except FileNotFoundError:
+                events = []
+            snapshot = calculate_settlement_from_events(period_month, events)
+        elif period is not None:
+            try:
+                current = calculate_settlement_from_events(period_month, _sync_store.load().events)
+                old_markers = {
+                    line.get("evidence", {}).get("version")
+                    for line in snapshot.get("lines", [])
+                }
+                new_markers = {
+                    line.get("evidence", {}).get("version")
+                    for line in current.get("lines", [])
+                }
+                if old_markers != new_markers:
+                    snapshot = {
+                        **snapshot,
+                        "post_close_changed": True,
+                        "needs_review": [
+                            *snapshot.get("needs_review", []), {"reason": "마감 후 변경"}
+                        ],
+                    }
+            except FileNotFoundError:
+                pass
         return {
             "period_month": period_month,
             "status": period.status if period else "draft",
-            "snapshot": period.calculation_snapshot if period else None,
+            "snapshot": snapshot,
         }
 
 
@@ -471,24 +499,27 @@ def close_settlement(
         validate_settlement_month(period_month)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        events = _sync_store.load().events
+    except FileNotFoundError:
+        events = []
+    snapshot = calculate_settlement_from_events(period_month, events)
+    if not snapshot["lines"]:
+        raise HTTPException(status_code=422, detail="settlement has no calculable events")
     with SessionLocal.begin() as session:
-        try:
-            result = close_period(session, period_month, payload.items)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if payload.items:
-            first_event = str(payload.items[0].get("event_id", "settlement"))
-            _runtime_graph.invoke(
-                {
-                    "event": {"id": first_event},
-                    "session": session,
-                    "trigger_type": "settlement_close",
-                    "settlement_request": True,
-                    "settlement_month": period_month,
-                    "settlement_items": payload.items,
-                }
-            )
-        return result
+        from .models import SettlementPeriod
+        period = session.query(SettlementPeriod).filter_by(period_month=period_month).one_or_none()
+        if period is not None and period.status == "closed":
+            raise HTTPException(status_code=409, detail="settlement month is already closed")
+        if period is None:
+            period = SettlementPeriod(period_month=period_month, status="closed")
+            session.add(period)
+        else:
+            period.status = "closed"
+        period.calculation_snapshot = snapshot
+        period.closed_at = datetime.now(UTC)
+        session.flush()
+        return {"status": "closed", "period_id": period.id, "snapshot": snapshot}
 
 
 @app.get("/health")
