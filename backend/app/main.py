@@ -875,7 +875,9 @@ async def input_assistant_audio(
             if not key:
                 raise RuntimeError("Gemini is not configured; use text input")
             transcript, _change = GeminiAdapter(
-                key, os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+                key,
+                os.getenv("GEMINI_MODEL", "gemini-3.6-flash"),
+                os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"),
             ).transcribe_and_extract(raw_audio, filename=audio.filename or "recording.webm")
         else:
             if not os.getenv("OPENAI_API_KEY"):
@@ -925,16 +927,18 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
     if provider == "gemini":
         key = os.getenv("GEMINI_API_KEY", "")
         extractor: ExtractionAdapter | None = (
-            GeminiAdapter(key, os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+            GeminiAdapter(
+                key,
+                os.getenv("GEMINI_MODEL", "gemini-3.6-flash"),
+                os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"),
+            )
             if key
             else None
         )
     else:
         key = os.getenv("OPENAI_API_KEY", "")
         extractor = (
-            OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
-            if key
-            else None
+            OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini")) if key else None
         )
     try:
         result = InputAssistant(openai_key=key, extractor=extractor).preview(
@@ -952,13 +956,17 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
             selected_event_id=payload.selected_event_id,
         )
         result["fallback_reason"] = (
-            f"Gemini {exc.status_code}"
+            f"Gemini {exc.status_code} 재시도 후 fallback 모델 실패, 규칙 파서로 전환"
             if isinstance(exc, GeminiRequestError)
-            else "Gemini 요청 실패"
+            else "Gemini 요청 실패, 규칙 파서로 전환"
         )
         if isinstance(exc, GeminiRequestError):
             logging.getLogger("input_assistant").warning(
                 "Gemini HTTP error status=%s body=%s", exc.status_code, exc.body[:300]
+            )
+        else:
+            logging.getLogger("input_assistant").warning(
+                "Gemini request failed: %s", str(exc)[:200]
             )
     if result.get("status") == "preview":
         with SessionLocal.begin() as session:
@@ -991,13 +999,13 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
 def input_assistant_approve(payload: InputAssistantApprovalRequest) -> dict[str, object]:
     if not admin_password_matches(payload.admin_password):
         raise HTTPException(status_code=403, detail="administrator authentication failed")
+    if "확인 필요" in repr(payload.changes):
+        raise HTTPException(status_code=409, detail="확인 필요 필드를 먼저 수정한 뒤 승인하세요.")
     with SessionLocal() as session:
         source_version = session.get(EventVersion, payload.source_version_id)
         if source_version is None or source_version.calendar_event_id != payload.event_id:
             raise HTTPException(status_code=404, detail="write-back source not found")
-        calendar_changes = _input_assistant_changes(
-            source_version.raw_snapshot, payload.changes
-        )
+        calendar_changes = _input_assistant_changes(source_version.raw_snapshot, payload.changes)
         item = ConfirmationQueue(session).enqueue(
             payload.event_id,
             payload.source_version_id,

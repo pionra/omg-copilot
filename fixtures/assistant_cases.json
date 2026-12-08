@@ -1,0 +1,17 @@
+[
+  {"id":"case-01","text":"윈터페스타에 소연 30만 원 추가해 줘","expected":{"change_type":"person_add","fields":{"target_event_id":"winterfest","person":"소연","amount_manwon":30}}},
+  {"id":"case-02","text":"콘서트에 선겸 추가","expected":{"change_type":"person_add","fields":{"target_event_id":"concert","person":"선겸"}}},
+  {"id":"case-03","text":"촬영에서 희웅 삭제","expected":{"change_type":"person_remove","fields":{"target_event_id":"shooting","person":"희웅"}}},
+  {"id":"case-04","text":"윈터페스타 인원을 규에서 소연으로 교체","expected":{"change_type":"person_replace","fields":{"target_event_id":"winterfest","person":"소연","role":"규"}}},
+  {"id":"case-05","text":"콘서트 TD를 성현으로 지정","expected":{"change_type":"td_assign","fields":{"target_event_id":"concert","td_name":"성현"}}},
+  {"id":"case-06","text":"촬영 TD 비용 40만 원으로 기록","expected":{"change_type":"td_assign","fields":{"target_event_id":"shooting","td_fee":40}}},
+  {"id":"case-07","text":"윈터페스타 제목에 -취소예정 추가","expected":{"change_type":"status_flag","fields":{"target_event_id":"winterfest","status_flag_action":"add","status_flag":"-취소예정"}}},
+  {"id":"case-08","text":"콘서트 제목의 -예정 삭제","expected":{"change_type":"status_flag","fields":{"target_event_id":"concert","status_flag_action":"remove","status_flag":"-예정"}}},
+  {"id":"case-09","text":"촬영에 카메라 장비 2대 추가","expected":{"change_type":"equipment","fields":{"target_event_id":"shooting","equipment":"카메라 2대"}}},
+  {"id":"case-10","text":"콘서트에 렌즈 렌탈 추가","expected":{"change_type":"rental","fields":{"target_event_id":"concert","rental":"렌즈"}}},
+  {"id":"case-11","text":"윈터페스타에 1톤 차량 2대 준비","expected":{"change_type":"vehicle","fields":{"target_event_id":"winterfest","vehicle":"1톤 2대"}}},
+  {"id":"case-12","text":"콘서트 공연일을 2026-11-22로 변경","expected":{"change_type":"date","fields":{"target_event_id":"concert","show_date":"2026-11-22"}}},
+  {"id":"case-13","text":"촬영 설치일을 2026-11-23으로 변경","expected":{"change_type":"date","fields":{"target_event_id":"shooting","setup_date":"2026-11-23"}}},
+  {"id":"case-14","text":"윈터페스타에 내부 카메라 담당 역할 추가","expected":{"change_type":"person_add","fields":{"target_event_id":"winterfest","role":"카메라 담당"}}},
+  {"id":"case-15","text":"콘서트 설명에 콜타임 확인 메모","expected":{"change_type":"memo","fields":{"target_event_id":"concert","memo":"콜타임 확인"}}}
+]

@@ -44,15 +44,16 @@ def test_structured_schema_rejects_unknown_change_type_and_exposes_confidence():
         parse_structured_change({"change_type": "payment"})
 
 
-def test_structured_schema_rejects_wrong_field_types():
-    with pytest.raises(ValueError):
-        parse_structured_change(
-            {
-                "change_type": "person_add",
-                "fields": {"person": "소연", "amount_manwon": "30"},
-                "confidence": {},
-            }
-        )
+def test_structured_schema_lowers_wrong_numeric_values_to_confirmation():
+    change = parse_structured_change(
+        {
+            "change_type": "person_add",
+            "fields": {"person": "소연", "amount_manwon": "30만 원 추가해 줘"},
+            "confidence": {},
+        }
+    )
+    assert change.fields["amount_manwon"] == "확인 필요"
+    assert "amount_manwon" in change.needs_confirmation
 
 
 def test_rule_parser_prefers_person_add_when_date_token_is_context():
@@ -101,8 +102,7 @@ def test_gemini_adapter_validates_structured_response_without_network(monkeypatc
     def fake_request(payload, *, api_key, model):
         seen.update(payload=payload, api_key=api_key, model=model)
         content = (
-            '{"change_type":"person_add","fields":{"person":"선겸"},'
-            '"confidence":{"person":0.91}}'
+            '{"change_type":"person_add","fields":{"person":"선겸"},"confidence":{"person":0.91}}'
         )
         return {"candidates": [{"content": {"parts": [{"text": content}]}}]}
 
@@ -167,9 +167,7 @@ def test_approval_payload_contains_only_changed_calendar_fields():
         "start": {"date": "2026-11-21"},
     }
     proposed = {**original, "location": "희웅,(TD)성현,소연(30)", "input_assistant": True}
-    assert _input_assistant_changes(original, proposed) == {
-        "location": "희웅,(TD)성현,소연(30)"
-    }
+    assert _input_assistant_changes(original, proposed) == {"location": "희웅,(TD)성현,소연(30)"}
 
 
 def test_approval_delta_does_not_send_preview_only_empty_fields():
@@ -253,3 +251,68 @@ def test_change_types_preserve_unrelated_source(change_type, fields, needle):
     if change_type not in {"person_remove", "person_replace"}:
         assert "희웅" in result["after"]["location"]
     assert "(TD)성현" in result["after"]["location"]
+
+
+def test_vehicle_sentence_is_confirmation_required():
+    change = parse_structured_change(
+        {
+            "change_type": "vehicle",
+            "fields": {"vehicle": "30만 원 추가해 줘"},
+            "confidence": {"vehicle": 0.9},
+        }
+    )
+    assert change.fields["vehicle"] == "확인 필요"
+    assert change.needs_confirmation == ["vehicle"]
+
+
+def test_gemini_retries_transient_errors_then_uses_fallback(monkeypatch):
+    from app.input_assistant import GeminiAdapter, GeminiRequestError
+
+    calls = []
+    sleeps = []
+
+    def fake_request(payload, *, api_key, model):
+        calls.append(model)
+        if len(calls) < 4:
+            raise GeminiRequestError(503, "temporary")
+        content = '{"change_type":"person_add","fields":{"person":"소연"},'
+        content += '"confidence":{"person":0.9}}'
+        return {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [{"text": content}]
+                    }
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.input_assistant._gemini_generate", fake_request)
+    monkeypatch.setattr("app.input_assistant.time.sleep", sleeps.append)
+    result = GeminiAdapter("key", "primary", "fallback").extract("소연 추가", [])
+    assert result["fields"]["person"] == "소연"
+    assert calls == ["primary", "primary", "primary", "fallback"]
+    assert sleeps == [1, 3]
+
+
+def test_gemini_defaults_match_operational_model_contract(monkeypatch):
+    from app.input_assistant import GeminiAdapter
+
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_FALLBACK_MODEL", raising=False)
+    adapter = GeminiAdapter("key")
+    assert adapter.model == "gemini-3.6-flash"
+    assert adapter.fallback_model == "gemini-3.5-flash-lite"
+
+
+def test_assistant_fixture_has_exactly_fifteen_synthetic_cases():
+    import json
+    from pathlib import Path
+
+    cases = json.loads(
+        (Path(__file__).parents[2] / "fixtures" / "assistant_cases.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert len(cases) == 15
+    assert all(case["text"] and case["expected"]["change_type"] for case in cases)
