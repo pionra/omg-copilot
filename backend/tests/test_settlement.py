@@ -6,7 +6,12 @@ from sqlalchemy.orm import sessionmaker
 
 from app.migrations import upgrade
 from app.models import CalendarEvent, EventVersion, Person, SettlementLine, SettlementPeriod
-from app.settlement import calculate_settlement, close_period, verify_settlement_password
+from app.settlement import (
+    calculate_settlement,
+    calculate_settlement_from_events,
+    close_period,
+    verify_settlement_password,
+)
 
 
 def test_calculation_uses_original_amount_without_tax():
@@ -25,6 +30,43 @@ def test_calculation_uses_original_amount_without_tax():
     assert result["by_person"]["선겸"] == 300
     assert result["tax_manwon"] == 0
     assert len(result["lines"]) == 2
+
+
+def test_event_settlement_keeps_all_event_evidence_and_quote_ratios(monkeypatch):
+    monkeypatch.setenv("OMG_EVENT_RANGE_START", "2026-10-01")
+    monkeypatch.setenv("OMG_EVENT_RANGE_END", "2026-12-31")
+    events = [
+        {
+            "id": "kbs",
+            "version": 3,
+            "summary": "KBS 연말가요축제-선겸",
+            "location": "선겸(TD-300)-소연(30) 재윤(40) 하늘(110) TK3대(515)-규",
+            "description": "총 견적\n2000",
+            "start": {"date": "2026-11-20"},
+            "end": {"date": "2026-11-21"},
+            "htmlLink": "https://calendar.google.test/kbs",
+        },
+    ]
+    result = calculate_settlement_from_events("2026-11", events)
+    assert result["quote_total_manwon"] == 2000
+    assert result["labor_ratio_percent"] == 24
+    assert result["equipment_ratio_percent"] == 25.75
+    assert result["event_evidence"][0]["event_id"] == "kbs"
+    assert result["event_evidence"][0]["version"] == 3
+    assert result["equipment"][0]["amount_manwon"] == 515
+    assert any("미지급 감독: 규" in item["reason"] for item in result["needs_review"])
+
+
+def test_event_settlement_marks_missing_quote_for_ratio_without_division(monkeypatch):
+    monkeypatch.setenv("OMG_EVENT_RANGE_START", "2026-10-01")
+    monkeypatch.setenv("OMG_EVENT_RANGE_END", "2026-12-31")
+    result = calculate_settlement_from_events("2026-11", [{
+        "id": "no-quote", "summary": "중계-추", "location": "추(30)",
+        "start": {"date": "2026-11-01"}, "end": {"date": "2026-11-01"},
+    }])
+    assert result["labor_ratio_percent"] is None
+    assert result["equipment_ratio_percent"] is None
+    assert any(item["reason"] == "총 견적 없음" for item in result["needs_review"])
 
 
 def test_close_period_persists_snapshot_and_event_versions(tmp_path):

@@ -113,8 +113,12 @@ def calculate_settlement_from_events(
     excluded = 0
     needs_review: list[dict[str, Any]] = []
     evidence: dict[tuple[str, str, str], dict[str, Any]] = {}
+    event_evidence: list[dict[str, Any]] = []
+    equipment: list[dict[str, Any]] = []
+    vendors: list[dict[str, Any]] = []
     equipment_total = 0
     vendor_total = 0
+    quote_total = 0
     for raw in events:
         parsed = parser.parse({"raw": raw})
         normalized = parsed["normalized"]
@@ -139,6 +143,14 @@ def calculate_settlement_from_events(
             "etag": raw.get("etag"),
             "updated": raw.get("updated"),
         }
+        event_evidence.append(base.copy())
+        quote = normalized.get("quote")
+        if isinstance(quote, int) and quote > 0:
+            quote_total += quote
+        else:
+            needs_review.append(
+                {"event_id": event_id, "title": base["title"], "reason": "총 견적 없음"}
+            )
         for flag in normalized.get("flags", []):
             if flag not in {"음향 제외", "송출 제외", "비업무 제외", "예정", "취소", "취소예정"}:
                 needs_review.append({"event_id": event_id, "title": base["title"], "reason": flag})
@@ -152,6 +164,7 @@ def calculate_settlement_from_events(
             kind = "equipment" if person.get("kind") == "장비비" else "freelance_labor"
             if kind == "equipment":
                 equipment_total += amount
+                equipment.append({**base, "name": person.get("name"), "amount_manwon": amount})
                 continue
             items.append(
                 {
@@ -190,7 +203,9 @@ def calculate_settlement_from_events(
                 "amount_manwon": amount,
             }
         for vendor in normalized.get("vendor", []):
-            vendor_total += int(normalized.get("quote") or 0)
+            amount = int(normalized.get("quote") or 0)
+            vendor_total += amount
+            vendors.append({**base, "name": vendor, "amount_manwon": amount})
             needs_review.append(
                 {
                     "event_id": event_id,
@@ -207,6 +222,28 @@ def calculate_settlement_from_events(
         {
             "equipment_total_manwon": equipment_total,
             "vendor_total_manwon": vendor_total,
+            "equipment": equipment,
+            "vendors": vendors,
+            "event_evidence": event_evidence,
+            "event_versions": event_evidence,
+            "quote_total_manwon": quote_total,
+            "labor_ratio_percent": (
+                round(
+                    sum(
+                        int(line["amount_manwon"])
+                        for line in result["lines"]
+                        if line["kind"] in {"freelance_labor", "td_fee"}
+                    )
+                    / quote_total
+                    * 100,
+                    2,
+                )
+                if quote_total > 0
+                else None
+            ),
+            "equipment_ratio_percent": (
+                round(equipment_total / quote_total * 100, 2) if quote_total > 0 else None
+            ),
             "needs_review": needs_review,
             "excluded_event_count": excluded,
             "calculated_at": datetime.now(UTC).isoformat(),

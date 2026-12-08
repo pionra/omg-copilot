@@ -459,13 +459,28 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
             try:
                 current = calculate_settlement_from_events(period_month, _sync_store.load().events)
                 old_markers = {
-                    line.get("evidence", {}).get("version")
-                    for line in snapshot.get("lines", [])
+                    (
+                        item.get("event_id"), item.get("version"),
+                        item.get("etag"), item.get("updated"),
+                    )
+                    for item in snapshot.get("event_evidence", [])
                 }
                 new_markers = {
-                    line.get("evidence", {}).get("version")
-                    for line in current.get("lines", [])
+                    (
+                        item.get("event_id"), item.get("version"),
+                        item.get("etag"), item.get("updated"),
+                    )
+                    for item in current.get("event_evidence", [])
                 }
+                if not old_markers:
+                    old_markers = {
+                        (
+                            line.get("event_id"), line.get("evidence", {}).get("version"),
+                            line.get("evidence", {}).get("etag"),
+                            line.get("evidence", {}).get("updated"),
+                        )
+                        for line in snapshot.get("lines", [])
+                    }
                 if old_markers != new_markers:
                     snapshot = {
                         **snapshot,
