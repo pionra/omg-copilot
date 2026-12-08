@@ -30,6 +30,46 @@ def test_candidate_filter_uses_title_and_date_and_marks_ambiguity():
     assert ambiguous.selection_required is True
 
 
+def test_candidate_filter_recognizes_korean_dates_and_event_ranges():
+    items = [
+        {"id": "kaohsiung", "summary": "희철이특팬미팅 가오슝", "start": {"date": "2026-10-01"}},
+        {"id": "edc", "summary": "EDC 1일", "start": {"date": "2026-10-02"}},
+        {
+            "id": "range", "summary": "12월 투어", "start": {"date": "2026-12-18"},
+            "end": {"date": "2026-12-20"},
+        },
+    ]
+    result = candidate_events(
+        items, "10월 1일 희철이특팬미팅 가오슝 스케줄에서 TD는 희웅으로", target_date=None
+    )
+    assert [item["id"] for item in result.candidates] == ["kaohsiung"]
+    assert result.selection_required is False
+    assert [item["id"] for item in candidate_events(
+        items, "10/1 가오슝", target_date=None
+    ).candidates] == ["kaohsiung"]
+    assert [item["id"] for item in candidate_events(
+        items, "12월 19일 투어", target_date=None
+    ).candidates] == ["range"]
+
+
+def test_gemini_target_event_breaks_candidate_tie():
+    class Adapter:
+        def extract(self, text, candidates):
+            return {
+                "change_type": "memo",
+                "fields": {"target_event_id": "b", "memo": "확인"},
+                "confidence": {"memo": 0.9},
+            }
+
+    items = [
+        {"id": "a", "summary": "콘서트", "start": {"date": "2026-11-21"}},
+        {"id": "b", "summary": "콘서트", "start": {"date": "2026-11-21"}},
+    ]
+    result = InputAssistant(extractor=Adapter()).preview(items, "콘서트 11/21")
+    assert result["selection_required"] is False
+    assert result["event"]["id"] == "b"
+
+
 def test_structured_schema_rejects_unknown_change_type_and_exposes_confidence():
     change = parse_structured_change(
         {

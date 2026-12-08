@@ -44,3 +44,21 @@ test("schedule board links to the input assistant", async ({ page }) => {
   await page.getByRole("link", { name: "입력 비서" }).click();
   await expect(page).toHaveURL(/\/assistant$/);
 });
+
+test("schedule board header regions do not overlap on desktop or mobile", async ({ page }) => {
+  await page.route("**/api/board/events**", route => route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } }));
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const subtitle = page.locator(".subtitle");
+    const assistant = page.getByRole("link", { name: "입력 비서" });
+    const count = page.locator(".count-card");
+    const boxes = await Promise.all([subtitle, assistant, count].map(locator => locator.boundingBox()));
+    const overlap = (a: NonNullable<typeof boxes[number]>, b: NonNullable<typeof boxes[number]>) =>
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+    expect(overlap(boxes[0]!, boxes[1]!)).toBe(false);
+    expect(overlap(boxes[0]!, boxes[2]!)).toBe(false);
+    expect(overlap(boxes[1]!, boxes[2]!)).toBe(false);
+    await page.screenshot({ path: `test-results/board-header-${width}.png`, fullPage: true });
+  }
+});

@@ -7,6 +7,7 @@ adapters are injected by the API boundary so tests never make network calls.
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import mimetypes
 import os
@@ -255,7 +256,9 @@ _GEMINI_RESPONSE_SCHEMA: dict[str, Any] = {
 }
 
 
-def _gemini_generate(payload: dict[str, Any], *, api_key: str, model: str) -> dict[str, Any]:
+def _gemini_generate(
+    payload: dict[str, Any], *, api_key: str, model: str, timeout: float | None = None
+) -> dict[str, Any]:
     """Call Gemini using stdlib HTTP; this function is replaced by fakes in tests."""
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -268,12 +271,15 @@ def _gemini_generate(payload: dict[str, Any], *, api_key: str, model: str) -> di
         method="POST",
     )
     try:
-        with url_request.urlopen(request, timeout=30) as response:
+        request_timeout = timeout or max(1.0, float(os.getenv("GEMINI_TIMEOUT_SECONDS", "15")))
+        with url_request.urlopen(request, timeout=request_timeout) as response:
             value = json.loads(response.read().decode("utf-8"))
     except url_error.HTTPError as exc:
         body = exc.read(1024).decode("utf-8", errors="replace")
         raise GeminiRequestError(exc.code, body[:500]) from exc
-    except (OSError, url_error.URLError, json.JSONDecodeError) as exc:
+    except (TimeoutError, url_error.URLError) as exc:
+        raise GeminiRequestError(408, "Gemini request timed out") from exc
+    except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError("Gemini request failed") from exc
     if not isinstance(value, dict):
         raise RuntimeError("Gemini returned an invalid response")
@@ -312,25 +318,41 @@ class GeminiAdapter:
     def _generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         last: GeminiRequestError | None = None
         primary_status: int | None = None
+        deadline = time.monotonic() + 40.0
+        configured_timeout = max(1.0, float(os.getenv("GEMINI_TIMEOUT_SECONDS", "15")))
+
+        def call(model: str) -> dict[str, Any]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GeminiRequestError(408, "Gemini request timed out")
+            kwargs: dict[str, Any] = {"api_key": self.api_key, "model": model}
+            if "timeout" in inspect.signature(_gemini_generate).parameters:
+                kwargs["timeout"] = min(configured_timeout, remaining)
+            return _gemini_generate(payload, **kwargs)
+
         for delay in (0, 1, 3):
             if delay:
-                time.sleep(delay)
+                time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
             try:
-                return _gemini_generate(payload, api_key=self.api_key, model=self.model)
-            except GeminiRequestError as exc:
+                return call(self.model)
+            except (GeminiRequestError, TimeoutError) as exc:
+                if isinstance(exc, TimeoutError):
+                    exc = GeminiRequestError(408, "Gemini request timed out")
                 last = exc
                 primary_status = exc.status_code
-                if exc.status_code not in {429, 503}:
+                if exc.status_code not in {408, 429, 503}:
                     break
         if self.fallback_model:
             try:
-                result = _gemini_generate(payload, api_key=self.api_key, model=self.fallback_model)
+                result = call(self.fallback_model)
                 if primary_status is not None:
                     self.fallback_reason = (
                         f"Gemini {primary_status} 재시도 후 fallback 모델로 전환"
                     )
                 return result
-            except GeminiRequestError as exc:
+            except (GeminiRequestError, TimeoutError) as exc:
+                if isinstance(exc, TimeoutError):
+                    exc = GeminiRequestError(408, "Gemini request timed out")
                 last = exc
                 self.fallback_reason = (
                     f"Gemini {primary_status or exc.status_code} 재시도 후 fallback 모델 실패, "
@@ -347,6 +369,7 @@ class GeminiAdapter:
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseSchema": schema,
+                "thinkingConfig": {"thinkingLevel": "minimal"},
             },
         }
 
@@ -433,6 +456,35 @@ def _event_date(event: dict[str, Any]) -> str:
     return str(value)[:10]
 
 
+def _event_end_date(event: dict[str, Any]) -> str:
+    end = event.get("end", {})
+    value = end.get("date", end.get("dateTime", "")) if isinstance(end, dict) else end
+    return str(value)[:10] or _event_date(event)
+
+
+def _requested_date(text: str) -> str | None:
+    full = re.search(r"(20\d{2})[./-]?(\d{1,2})[./-](\d{1,2})", text)
+    if full:
+        return f"{full.group(1)}-{int(full.group(2)):02d}-{int(full.group(3)):02d}"
+    short = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일?", text)
+    if not short:
+        short = re.search(r"(?<!\d)(\d{1,2})\s*/\s*(\d{1,2})(?!\d)", text)
+    if short:
+        return f"2026-{int(short.group(1)):02d}-{int(short.group(2)):02d}"
+    return None
+
+
+_GENERIC_TERMS = {
+    "추가", "삭제", "교체", "변경", "스케줄", "스케줄에서", "작성해주고", "작성하고",
+    "에서", "으로", "에게", "일정", "공연", "인원", "담당", "지정", "준비",
+}
+
+
+def _title_terms(text: str) -> list[str]:
+    terms = re.findall(r"[가-힣A-Za-z][가-힣A-Za-z0-9-]{1,}", text)
+    return [term for term in terms if term not in _GENERIC_TERMS and not re.search(r"\d", term)]
+
+
 def candidate_events(
     events: list[dict[str, Any]], text: str, *, target_date: date | None
 ) -> CandidateResult:
@@ -441,23 +493,21 @@ def candidate_events(
     if dates and date_text is None:
         year, month, day = dates[0]
         date_text = f"{year}-{int(month):02d}-{int(day):02d}"
-    terms = [
-        term
-        for term in re.findall(r"[가-힣A-Za-z0-9]{2,}", text)
-        if term not in {"추가", "삭제", "교체", "변경"}
-    ]
+    date_text = date_text or _requested_date(text)
+    terms = _title_terms(text)
     scored: list[tuple[int, dict[str, Any]]] = []
     for event in events:
         title = str(event.get("summary", ""))
         event_date = _event_date(event)
-        if date_text and event_date != date_text:
+        if date_text and not (event_date <= date_text <= _event_end_date(event)):
             continue
-        score = (3 if date_text else 0) + sum(term in title for term in terms)
+        score = (5 if date_text else 0) + sum(term in title for term in terms)
         if score:
             scored.append((score, event))
     scored.sort(key=lambda item: (-item[0], _event_date(item[1]), str(item[1].get("id", ""))))
     candidates = [event for _, event in scored]
-    return CandidateResult(candidates, len(candidates) != 1)
+    clear = bool(scored) and (len(scored) == 1 or scored[0][0] > scored[1][0])
+    return CandidateResult(candidates, not clear)
 
 
 def _rule_extract(text: str) -> dict[str, Any]:
@@ -617,6 +667,25 @@ class InputAssistant:
                 selected,
                 not bool(selected),
             )
+        extracted: StructuredChange | None = None
+        if candidates.selection_required and candidates.candidates and self.extractor is not None:
+            try:
+                extracted = parse_structured_change(
+                    self.extractor.extract(text, candidates.candidates)
+                )
+                target = extracted.fields.get("target_event_id")
+                if target and any(
+                    str(event.get("id")) == str(target) for event in candidates.candidates
+                ):
+                    candidates = CandidateResult(
+                        [
+                            event for event in candidates.candidates
+                            if str(event.get("id")) == str(target)
+                        ],
+                        False,
+                    )
+            except (ValueError, RuntimeError):
+                extracted = None
         if candidates.selection_required or not candidates.candidates:
             return {
                 "status": "candidate_selection_required",
@@ -629,15 +698,18 @@ class InputAssistant:
         # provider paths; the key is only needed by the API boundary to decide
         # whether an adapter should be constructed.
         fallback = self.extractor is None
-        if self.extractor is not None:
+        if extracted is not None:
+            change = extracted
+        elif self.extractor is not None:
             raw = self.extractor.extract(text, candidates.candidates)
+            try:
+                change = parse_structured_change(raw)
+            except ValueError:
+                fallback = True
+                change = parse_structured_change(_rule_extract(text))
         else:
             raw = _rule_extract(text)
-        try:
             change = parse_structured_change(raw)
-        except ValueError:
-            fallback = True
-            change = parse_structured_change(_rule_extract(text))
         event = candidates.candidates[0]
         if "target_event_id" not in change.fields:
             change.fields["target_event_id"] = str(event.get("id", ""))
