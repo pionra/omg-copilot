@@ -33,6 +33,7 @@ def test_person_amount_change_parses_four_korean_forms():
         "예지 금액 40으로",
         "예지(40)으로 바꿔줘",
         "예지 40만원으로 수정",
+        "베리베리 콘서트에서 예지(40)으로 바꿔줘",
     ):
         change = parse_structured_change(_rule_extract(text))
         assert change.change_type == "person_amount_change", text
@@ -56,6 +57,24 @@ def test_person_amount_change_replaces_only_existing_location_token():
     })
     after = _apply_change(before, change, "예지 40으로")
     assert after["location"] == "규.은지(60).변정수(60).승훈(짐벌140)-이서.예지(40)"
+
+
+def test_event_title_prefix_does_not_replace_amount_change_person():
+    event = {
+        "id": "berry",
+        "summary": "베리베리 콘서트",
+        "location": "규.은지(60).변정수(60).승훈(짐벌140)-이서.예지(30)",
+    }
+    result = InputAssistant(openai_key="").preview(
+        [event], "베리베리 콘서트에서 예지(40)으로 바꿔줘"
+    )
+    assert result["change"]["change_type"] == "person_amount_change"
+    assert result["change"]["fields"]["person"] == "예지"
+    assert result["change"]["fields"]["amount_manwon"] == 40
+    assert result["status"] != "needs_confirmation"
+    assert result["after"]["location"] == (
+        "규.은지(60).변정수(60).승훈(짐벌140)-이서.예지(40)"
+    )
 
 
 def test_missing_person_amount_change_needs_confirmation_without_person_add():

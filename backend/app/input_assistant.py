@@ -525,11 +525,22 @@ def candidate_events(
 def _rule_extract(text: str) -> dict[str, Any]:
     amount_targets = re.findall(r"(\d+)\s*(?:만\s*원?)?\s*으?로", text)
     amount_targets += re.findall(r"\((\d+)\)", text)
-    amount_change = (
-        re.search(r"([가-힣]{2,4})\s*(?:\([^)]*\))?", text)
-        if amount_targets and re.search(r"금액|말고|수정|바꿔|변경", text)
-        else None
-    )
+    amount_change = None
+    if amount_targets and re.search(r"금액|말고|수정|바꿔|변경", text):
+        # Select the person immediately associated with the requested amount.
+        # A request may start with an event title (for example, "베리베리
+        # 콘서트에서 예지(40)..."), so the first Korean token is not reliable.
+        amount_person_patterns = (
+            r"([가-힣]{2,4})\s+\d+\s*말고\s*\d+",
+            r"([가-힣]{2,4})\s*금액\s*\d+",
+            r"([가-힣]{2,4})\s*\(\d+\)",
+            r"([가-힣]{2,4})\s+\d+\s*(?:만\s*원?)?",
+        )
+        for pattern in amount_person_patterns:
+            matches = list(re.finditer(pattern, text))
+            if matches:
+                amount_change = matches[-1]
+                break
     camera_component = re.search(r"(EFP|짐벌|셀프캠|cam|보조)\s*(\d+)\s*(?:대)?", text, re.I)
     if amount_change:
         change_type = "person_amount_change"
