@@ -656,6 +656,9 @@ def approve_confirmation_queue(
             "version_number": result.version_number,
             "edit_id": result.edit_id,
             "attempt_count": result.attempt_count,
+            "updated": result.updated,
+            "etag": result.etag,
+            "error": None if result.status == "written" else "write-back failed",
         }
 
 

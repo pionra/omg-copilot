@@ -13,5 +13,9 @@
   {"id":"case-12","text":"콘서트 공연일을 2026-11-22로 변경","expected":{"change_type":"date","fields":{"target_event_id":"concert","show_date":"2026-11-22"}}},
   {"id":"case-13","text":"촬영 설치일을 2026-11-23으로 변경","expected":{"change_type":"date","fields":{"target_event_id":"shooting","setup_date":"2026-11-23"}}},
   {"id":"case-14","text":"윈터페스타에 내부 카메라 담당 역할 추가","expected":{"change_type":"person_add","fields":{"target_event_id":"winterfest","role":"카메라 담당"}}},
-  {"id":"case-15","text":"콘서트 설명에 콜타임 확인 메모","expected":{"change_type":"memo","fields":{"target_event_id":"concert","memo":"콜타임 확인"}}}
+  {"id":"case-15","text":"콘서트 설명에 콜타임 확인 메모","expected":{"change_type":"memo","fields":{"target_event_id":"concert","memo":"콜타임 확인"}}},
+  {"id":"case-16","text":"베리베리 콘서트에서 예지(40)으로 바꿔줘","expected":{"change_type":"person_amount_change","fields":{"target_event_id":"berry","person":"예지","amount_manwon":40}}},
+  {"id":"case-17","text":"베리베리 콘서트 예지 30 말고 40으로","expected":{"change_type":"person_amount_change","fields":{"target_event_id":"berry","person":"예지","amount_manwon":40}}},
+  {"id":"case-18","text":"베리베리 콘서트 예지 금액 40으로","expected":{"change_type":"person_amount_change","fields":{"target_event_id":"berry","person":"예지","amount_manwon":40}}},
+  {"id":"case-19","text":"베리베리 콘서트 예지 40만원으로 수정","expected":{"change_type":"person_amount_change","fields":{"target_event_id":"berry","person":"예지","amount_manwon":40}}}
 ]

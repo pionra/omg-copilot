@@ -6,6 +6,8 @@ from app.input_assistant import (
     GeminiRequestError,
     InputAssistant,
     StructuredChange,
+    _apply_change,
+    _camera_total,
     _rule_extract,
     candidate_events,
     parse_structured_change,
@@ -18,6 +20,73 @@ def events():
         {"id": "b", "summary": "콘서트-쩐(거래처)", "start": {"date": "2026-11-22"}},
         {"id": "c", "summary": "다른 일정-추(거래처)", "start": {"date": "2026-12-01"}},
     ]
+
+
+def test_camera_total_sums_all_declared_components():
+    line = "EFP 4+짐벌1+셀프캠2 / cam4(짐벌1포함)+보조 1"
+    assert _camera_total(line) == 12
+
+
+def test_person_amount_change_parses_four_korean_forms():
+    for text in (
+        "예지 30 말고 40으로",
+        "예지 금액 40으로",
+        "예지(40)으로 바꿔줘",
+        "예지 40만원으로 수정",
+    ):
+        change = parse_structured_change(_rule_extract(text))
+        assert change.change_type == "person_amount_change", text
+        assert change.fields["person"] == "예지"
+        assert change.fields["amount_manwon"] == 40
+
+
+def test_camera_component_change_preserves_other_description_components():
+    before = {"description": "EFP 4+짐벌1+셀프캠2 / cam4(짐벌1포함)+보조 1"}
+    change = parse_structured_change(_rule_extract("EFP 5대로"))
+    after = _apply_change(before, change, "EFP 5대로")
+    assert after["description"] == "EFP 5+짐벌1+셀프캠2 / cam4(짐벌1포함)+보조 1"
+
+
+def test_person_amount_change_replaces_only_existing_location_token():
+    before = {"location": "규.은지(60).변정수(60).승훈(짐벌140)-이서.예지(30)"}
+    change = parse_structured_change({
+        "change_type": "person_amount_change",
+        "fields": {"person": "예지", "amount_manwon": 40},
+        "confidence": {},
+    })
+    after = _apply_change(before, change, "예지 40으로")
+    assert after["location"] == "규.은지(60).변정수(60).승훈(짐벌140)-이서.예지(40)"
+
+
+def test_missing_person_amount_change_needs_confirmation_without_person_add():
+    event = {"id": "berry", "summary": "베리베리 콘서트", "location": "이서.예지(30)"}
+    result = InputAssistant(openai_key="").preview([event], "베리베리 콘서트 민수 40만원으로 수정")
+    assert result["change"]["change_type"] == "person_amount_change"
+    assert result["status"] == "needs_confirmation"
+    assert "해당 인물 없음" in result["confirmation_reason"]
+
+
+def test_camera_match_is_no_change_and_confirmation_is_disabled():
+    event = {
+        "id": "berry", "summary": "베리베리 콘서트",
+        "description": "장비 EFP 4+짐벌1+셀프캠2 / cam4(짐벌1포함)+보조 1",
+    }
+    result = InputAssistant(openai_key="").preview([event], "베리베리 콘서트 카메라 12대")
+    assert result["status"] == "no_change"
+    assert result["approval_status"] == "no_change"
+    assert result["approval_enabled"] is False
+    assert result["total_camera_count"] == 12
+    assert result["camera_check"] == "확인됨"
+
+
+def test_camera_mismatch_preserves_source_and_needs_confirmation():
+    description = "장비 EFP 4+짐벌1+셀프캠2 / cam4(짐벌1포함)+보조 1"
+    event = {"id": "berry", "summary": "베리베리 콘서트", "description": description}
+    result = InputAssistant(openai_key="").preview([event], "베리베리 콘서트 카메라 10대")
+    assert result["status"] == "needs_confirmation"
+    assert result["camera_check"].startswith("총 카메라 수 불일치(원문 12, 입력 10)")
+    assert result["before"]["description"] == description
+    assert result["after"]["description"] == description
 
 
 def test_candidate_filter_uses_title_and_date_and_marks_ambiguity():
@@ -372,7 +441,7 @@ def test_gemini_defaults_match_operational_model_contract(monkeypatch):
     assert adapter.fallback_model == "gemini-3.5-flash-lite"
 
 
-def test_assistant_fixture_has_exactly_fifteen_synthetic_cases():
+def test_assistant_fixture_has_nineteen_synthetic_cases():
     import json
     from pathlib import Path
 
@@ -381,5 +450,5 @@ def test_assistant_fixture_has_exactly_fifteen_synthetic_cases():
             encoding="utf-8"
         )
     )
-    assert len(cases) == 15
+    assert len(cases) == 19
     assert all(case["text"] and case["expected"]["change_type"] for case in cases)

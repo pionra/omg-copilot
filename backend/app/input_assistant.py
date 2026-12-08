@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 ALLOWED_CHANGE_TYPES = (
     "person_add",
+    "person_amount_change",
     "person_remove",
     "person_replace",
     "td_assign",
@@ -389,6 +390,7 @@ role은 역할, equipment/rental은 장비·렌탈, vehicle은 차량 종류·�
 6. '공연 제목의 -예정 삭제' → status_flag, status_flag_action=remove, status_flag=-예정
 7. '카메라 장비 추가' → equipment, equipment=카메라
 8. '1톤 차량 2대 준비' → vehicle, vehicle=1톤 2대
+9. '베리베리 콘서트에서 예지(40)으로 바꿔줘' → person_amount_change, person=예지, amount_manwon=40
 구조화 변경만 JSON으로 반환하세요."""
         response = self._generate(self._payload([{"text": prompt}], schema=_GEMINI_RESPONSE_SCHEMA))
         value = decode_llm_json(_gemini_text(response))
@@ -521,7 +523,19 @@ def candidate_events(
 
 
 def _rule_extract(text: str) -> dict[str, Any]:
-    if "교체" in text:
+    amount_targets = re.findall(r"(\d+)\s*(?:만\s*원?)?\s*으?로", text)
+    amount_targets += re.findall(r"\((\d+)\)", text)
+    amount_change = (
+        re.search(r"([가-힣]{2,4})\s*(?:\([^)]*\))?", text)
+        if amount_targets and re.search(r"금액|말고|수정|바꿔|변경", text)
+        else None
+    )
+    camera_component = re.search(r"(EFP|짐벌|셀프캠|cam|보조)\s*(\d+)\s*(?:대)?", text, re.I)
+    if amount_change:
+        change_type = "person_amount_change"
+    elif camera_component and ("대" in text or "카메라" in text or "캠" in text):
+        change_type = "equipment"
+    elif "교체" in text:
         change_type = "person_replace"
     elif "삭제" in text or "제거" in text:
         change_type = "person_remove"
@@ -557,8 +571,13 @@ def _rule_extract(text: str) -> dict[str, Any]:
     names = [name for name in re.findall(r"[가-힣]{2,4}", text) if name not in ignored_names]
     fields: dict[str, Any] = {}
     if names:
-        fields["person"] = names[-1]
-    if amount:
+        fields["person"] = amount_change.group(1) if amount_change else names[-1]
+    if change_type == "equipment" and camera_component:
+        fields["equipment"] = f"{camera_component.group(1)} {camera_component.group(2)}"
+        fields.pop("person", None)
+    if amount_change:
+        fields["amount_manwon"] = int(amount_targets[-1])
+    elif amount:
         fields["amount_manwon"] = int(amount.group(1))
     date_match = re.search(r"(20\d{2}[./-]?\d{1,2}[./-]?\d{1,2})", text)
     if date_match:
@@ -574,6 +593,23 @@ def _rule_extract(text: str) -> dict[str, Any]:
     if change_type == "memo":
         confidence["memo"] = 0.55
     return {"change_type": change_type, "fields": fields, "confidence": confidence}
+
+
+def _camera_total(description: str) -> int:
+    """Sum each explicit camera component, including included/duplicate notation."""
+    total = 0
+    patterns = (
+        r"\bEFP\s*(\d+)", r"짐벌\s*(\d+)(?!\s*포함)",
+        r"셀프캠\s*(\d+)", r"\bcam\s*(\d+)", r"보조\s*(\d+)",
+    )
+    for pattern in patterns:
+        total += sum(int(value) for value in re.findall(pattern, description, re.IGNORECASE))
+    return total
+
+
+def _requested_camera_count(text: str) -> int | None:
+    match = re.search(r"(?:카메라|캠)\s*(\d+)\s*대?", text)
+    return int(match.group(1)) if match else None
 
 
 def _person_token(person: Any, amount: Any = None) -> str:
@@ -604,6 +640,15 @@ def _apply_change(before: dict[str, Any], change: StructuredChange, text: str) -
         after["location"] = _append_preserving(
             str(before.get("location", "")), _person_token(person, amount)
         )
+    elif change.change_type == "person_amount_change" and person and amount is not None:
+        location = str(before.get("location", ""))
+        pattern = re.compile(
+            rf"(?P<prefix>(?:\(TD\))?{re.escape(str(person))})"
+            rf"\((?P<amount>[^)]*)\)"
+        )
+        after["location"] = pattern.sub(
+            lambda match: f"{match.group('prefix')}({amount})", location
+        )
     elif change.change_type == "person_remove" and person:
         after["location"] = _remove_person(str(before.get("location", "")), person)
     elif change.change_type == "person_replace" and person:
@@ -620,6 +665,17 @@ def _apply_change(before: dict[str, Any], change: StructuredChange, text: str) -
         )
     elif change.change_type in {"equipment", "rental", "vehicle"}:
         label = fields.get(change.change_type) or fields.get("role") or text
+        camera_edit = re.match(r"(EFP|짐벌|셀프캠|cam|보조)\s+(\d+)$", str(label), re.I)
+        if change.change_type == "equipment" and camera_edit:
+            description = str(before.get("description", ""))
+            after["description"] = re.sub(
+                rf"\b{re.escape(camera_edit.group(1))}\s*\d+",
+                f"{camera_edit.group(1)} {camera_edit.group(2)}",
+                description,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+            return after
         line = f"{change.change_type}: {label}"
         description = str(before.get("description", ""))
         after["description"] = (
@@ -728,6 +784,27 @@ class InputAssistant:
             for key in ("summary", "location", "description", "start", "end")
         }
         after = _apply_change(before, change, text)
+        camera_total = _camera_total(str(before.get("description", "")))
+        requested_camera = _requested_camera_count(text)
+        camera_check: str | None = None
+        if camera_total:
+            if requested_camera is None or requested_camera == camera_total:
+                camera_check = "확인됨"
+            else:
+                camera_check = (
+                    f"총 카메라 수 불일치(원문 {camera_total}, "
+                    f"입력 {requested_camera}): 구성 확인 필요"
+                )
+            if requested_camera is not None:
+                after = dict(before)
+        amount_person = change.fields.get("person")
+        person_missing = False
+        if change.change_type == "person_amount_change" and amount_person and not re.search(
+            rf"(?:^|[.\-,])(?:\(TD\))?{re.escape(str(amount_person))}\([^)]*\)",
+            str(before.get("location", "")),
+        ):
+            person_missing = True
+            after = dict(before)
         selected_id = change.fields.get("target_event_id")
         if selected_id and str(selected_id) != str(event.get("id")):
             return {
@@ -737,8 +814,16 @@ class InputAssistant:
                 "calendar_writeback": False,
                 "approval_status": "pending",
             }
-        return {
-            "status": "preview",
+        camera_mismatch = bool(camera_check and camera_check != "확인됨")
+        no_change = after == before and not person_missing and not camera_mismatch
+        requires_confirmation = person_missing or camera_mismatch or bool(change.needs_confirmation)
+        status = (
+            "no_change" if no_change
+            else "needs_confirmation" if person_missing or camera_mismatch
+            else "preview"
+        )
+        result = {
+            "status": status,
             "event": event,
             "candidates": candidates.candidates,
             "selection_required": False,
@@ -749,8 +834,22 @@ class InputAssistant:
             "before": before,
             "after": after,
             "calendar_writeback": False,
-            "approval_status": "needs_confirmation" if change.needs_confirmation else "pending",
+            "approval_status": (
+                "no_change" if no_change
+                else "needs_confirmation" if requires_confirmation
+                else "pending"
+            ),
+            "approval_enabled": (
+                not no_change and status == "preview" and not change.needs_confirmation
+            ),
         }
+        if camera_total:
+            result.update({"total_camera_count": camera_total, "camera_check": camera_check})
+        if camera_check and camera_check != "확인됨":
+            result["confirmation_reason"] = camera_check
+        if person_missing:
+            result["confirmation_reason"] = "해당 인물 없음, 추가할까요?"
+        return result
 
 
 def safe_log_payload(result: dict[str, Any], *, approved: bool = False) -> dict[str, Any]:

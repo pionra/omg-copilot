@@ -82,6 +82,8 @@ class WritebackResult:
     edit_id: str | None = None
     attempt_count: int = 0
     extended_properties: dict[str, Any] | None = None
+    updated: str | None = None
+    etag: str | None = None
 
 
 class ConfirmationQueue:
@@ -254,7 +256,9 @@ class CalendarWritebackService:
         )
         self.session.commit()
         return WritebackResult(
-            "written", item.id, version.version_number, edit_id, item.attempt_count, properties
+            "written", item.id, version.version_number, edit_id, item.attempt_count, properties,
+            str(updated.get("updated")) if updated.get("updated") else None,
+            str(updated.get("etag")) if updated.get("etag") else None,
         )
 
     def _log(
