@@ -33,7 +33,9 @@ def test_candidate_filter_uses_title_and_date_and_marks_ambiguity():
 def test_candidate_filter_recognizes_korean_dates_and_event_ranges():
     items = [
         {"id": "kaohsiung", "summary": "희철이특팬미팅 가오슝", "start": {"date": "2026-10-01"}},
-        {"id": "edc", "summary": "EDC 1일", "start": {"date": "2026-10-02"}},
+        {"id": "edc", "summary": "EDC 1일", "start": {"date": "2026-10-01"}},
+        {"id": "singapore", "summary": "싱가폴 1일", "start": {"date": "2026-10-01"}},
+        {"id": "taipei", "summary": "타이페이 1일", "start": {"date": "2026-10-01"}},
         {
             "id": "range", "summary": "12월 투어", "start": {"date": "2026-12-18"},
             "end": {"date": "2026-12-20"},

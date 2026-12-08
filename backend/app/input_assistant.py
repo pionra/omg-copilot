@@ -495,13 +495,23 @@ def candidate_events(
         date_text = f"{year}-{int(month):02d}-{int(day):02d}"
     date_text = date_text or _requested_date(text)
     terms = _title_terms(text)
+    title_matches = {
+        term
+        for term in terms
+        if any(term in str(event.get("summary", "")) for event in events)
+    }
     scored: list[tuple[int, dict[str, Any]]] = []
     for event in events:
         title = str(event.get("summary", ""))
         event_date = _event_date(event)
         if date_text and not (event_date <= date_text <= _event_end_date(event)):
             continue
-        score = (5 if date_text else 0) + sum(term in title for term in terms)
+        matching_terms = [term for term in title_matches if term in title]
+        # Once the request contains a term found in an event title, use it
+        # as a narrowing key rather than offering every event on that date.
+        if title_matches and not matching_terms:
+            continue
+        score = (5 if date_text else 0) + len(matching_terms)
         if score:
             scored.append((score, event))
     scored.sort(key=lambda item: (-item[0], _event_date(item[1]), str(item[1].get("id", ""))))
