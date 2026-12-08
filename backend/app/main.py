@@ -862,6 +862,7 @@ async def input_assistant_audio(
         raise HTTPException(status_code=403, detail="administrator authentication failed")
     if os.getenv("VOICE_INPUT_ENABLED", "false").lower() not in {"1", "true", "yes"}:
         raise HTTPException(status_code=404, detail="voice input disabled; use text input")
+    audio_adapter: GeminiAdapter | None = None
     try:
         _voice_service.limit = int(os.getenv("VOICE_HOURLY_LIMIT", "10"))
         _voice_service.check_available(admin_password)
@@ -874,11 +875,14 @@ async def input_assistant_audio(
             key = os.getenv("GEMINI_API_KEY", "")
             if not key:
                 raise RuntimeError("Gemini is not configured; use text input")
-            transcript, _change = GeminiAdapter(
+            audio_adapter = GeminiAdapter(
                 key,
                 os.getenv("GEMINI_MODEL", "gemini-3.6-flash"),
                 os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite"),
-            ).transcribe_and_extract(raw_audio, filename=audio.filename or "recording.webm")
+            )
+            transcript, _change = audio_adapter.transcribe_and_extract(
+                raw_audio, filename=audio.filename or "recording.webm"
+            )
         else:
             if not os.getenv("OPENAI_API_KEY"):
                 raise RuntimeError("OpenAI speech recognition is not configured; use text input")
@@ -893,9 +897,17 @@ async def input_assistant_audio(
                 .text
             )
         _voice_service.transcribe(admin_password, transcript)
-        return {"status": "transcript", "transcript": transcript, "calendar_writeback": False}
+        return {
+            "status": "transcript",
+            "transcript": transcript,
+            "calendar_writeback": False,
+            "fallback_reason": getattr(audio_adapter, "fallback_reason", None),
+        }
     except VoiceRateLimitError as exc:
         raise HTTPException(status_code=429, detail="voice input hourly limit exceeded") from exc
+    except GeminiRequestError as exc:
+        reason = getattr(audio_adapter, "fallback_reason", None)
+        raise HTTPException(status_code=503, detail=reason or str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     finally:

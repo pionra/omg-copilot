@@ -307,9 +307,11 @@ class GeminiAdapter:
             or os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip()
             or "gemini-3.5-flash-lite"
         )
+        self.fallback_reason: str | None = None
 
     def _generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         last: GeminiRequestError | None = None
+        primary_status: int | None = None
         for delay in (0, 1, 3):
             if delay:
                 time.sleep(delay)
@@ -317,13 +319,23 @@ class GeminiAdapter:
                 return _gemini_generate(payload, api_key=self.api_key, model=self.model)
             except GeminiRequestError as exc:
                 last = exc
+                primary_status = exc.status_code
                 if exc.status_code not in {429, 503}:
                     break
         if self.fallback_model:
             try:
-                return _gemini_generate(payload, api_key=self.api_key, model=self.fallback_model)
+                result = _gemini_generate(payload, api_key=self.api_key, model=self.fallback_model)
+                if primary_status is not None:
+                    self.fallback_reason = (
+                        f"Gemini {primary_status} 재시도 후 fallback 모델로 전환"
+                    )
+                return result
             except GeminiRequestError as exc:
                 last = exc
+                self.fallback_reason = (
+                    f"Gemini {primary_status or exc.status_code} 재시도 후 fallback 모델 실패, "
+                    "규칙 파서로 전환"
+                )
         if last:
             raise last
         raise RuntimeError("Gemini request failed")
@@ -389,11 +401,7 @@ role은 역할, equipment/rental은 장비·렌탈, vehicle은 차량 종류·�
         }
         value = decode_llm_json(
             _gemini_text(
-                _gemini_generate(
-                    self._payload(parts, schema=schema),
-                    api_key=self.api_key,
-                    model=self.model,
-                )
+                self._generate(self._payload(parts, schema=schema))
             )
         )
         transcript = value.get("transcript")

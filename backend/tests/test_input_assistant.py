@@ -133,6 +133,31 @@ def test_gemini_adapter_audio_uses_inline_data_and_returns_transcript(monkeypatc
     assert change["fields"]["person"] == "선겸"
 
 
+def test_gemini_audio_retries_transient_errors_then_uses_fallback(monkeypatch):
+    from app.input_assistant import GeminiAdapter, GeminiRequestError
+
+    calls = []
+    sleeps = []
+
+    def fake_request(payload, *, api_key, model):
+        calls.append(model)
+        if len(calls) < 4:
+            raise GeminiRequestError(429, "temporary")
+        content = '{"transcript":"소연 추가","change":{"change_type":"person_add",'
+        content += '"fields":{"person":"소연"},"confidence":{"person":0.9}}}'
+        return {"candidates": [{"content": {"parts": [{"text": content}]}}]}
+
+    monkeypatch.setattr("app.input_assistant._gemini_generate", fake_request)
+    monkeypatch.setattr("app.input_assistant.time.sleep", sleeps.append)
+    transcript, change = GeminiAdapter("key", "primary", "fallback").transcribe_and_extract(
+        b"audio", filename="recording.webm"
+    )
+    assert transcript == "소연 추가"
+    assert change["fields"]["person"] == "소연"
+    assert calls == ["primary", "primary", "primary", "fallback"]
+    assert sleeps == [1, 3]
+
+
 def test_invalid_adapter_json_falls_back_to_rule_parser():
     class InvalidAdapter:
         def extract(self, text, candidates):
