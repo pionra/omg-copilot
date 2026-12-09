@@ -5,8 +5,9 @@ const detail = { source: { event_id: "fixture-1", title: "대표 중계-추", da
 const detailWithStructuredMissing = { ...detail, source: { ...detail.source, event_id: "structured-missing", title: "디테이크미팅-추,배" }, summary: { status: "보완 요청", category: "중계", missing: [{ stage: "M3", item: "근무시간", owner: "추" }, { stage: "M4", item: "단가", owner: "배" }], flags: [] } };
 
 function boardRoute(page: import("@playwright/test").Page) {
-  return page.route("**/board/events**", route => {
+  return page.route("**/board/events**", async route => {
     const url = new URL(route.request().url());
+    if (url.pathname.includes("/normalize")) return route.fallback();
     const empty = url.searchParams.get("category") === "음향" || url.searchParams.get("status") === "예정";
     return route.fulfill({ json: empty ? { status: "success", count: 0, total_count: events.length, events: [] } : { status: "success", count: events.length, total_count: events.length, events } });
   });

@@ -870,6 +870,9 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
     raw = next((event for event in snapshot.events if event.get("id") == event_id), None)
     if raw is None:
         return _event_not_found(event_id)
+    override = _fixture_overrides.get(event_id)
+    if override:
+        raw = {**raw, **override}
     parsed = CalendarParser().parse({"raw": raw})
     normalized = parsed["normalized"]
     return {
@@ -926,8 +929,41 @@ def approve_normalization(
     proposal = _normalization_proposals.get(event_id)
     if proposal is None:
         raise HTTPException(status_code=404, detail="normalization proposal not found")
-    proposal["status"] = "approved" if payload.approved else "rejected"
-    proposal["calendar_updated"] = False
+    if not payload.approved:
+        proposal["status"] = "rejected"
+        proposal["calendar_updated"] = False
+        proposal.pop("calendar_read_back", None)
+        return proposal
+
+    next_normalized = proposal["next"]
+    if not isinstance(next_normalized, dict):
+        raise HTTPException(status_code=500, detail="invalid normalization proposal")
+    try:
+        current = next(
+            event for event in _sync_store.load().events if event.get("id") == event_id
+        )
+    except (FileNotFoundError, StopIteration) as exc:
+        raise HTTPException(status_code=404, detail="event not found") from exc
+    existing_properties = current.get("extendedProperties")
+    extended_properties = (
+        dict(existing_properties) if isinstance(existing_properties, dict) else {}
+    )
+    private_properties = extended_properties.get("private")
+    private = dict(private_properties) if isinstance(private_properties, dict) else {}
+    private["omg_normalized"] = next_normalized
+    private["omg_normalization_status"] = "approved"
+    extended_properties["private"] = private
+    _fixture_overrides[event_id] = {"extendedProperties": extended_properties}
+    read_back = next(
+        event
+        for event in _fixture_source().fetch_events(CALENDAR_ID)
+        if event.get("id") == event_id
+    )
+    proposal["status"] = "approved"
+    proposal["calendar_updated"] = read_back.get("extendedProperties", {}).get("private", {}).get(
+        "omg_normalization_status"
+    ) == "approved"
+    proposal["calendar_read_back"] = read_back
     return proposal
 
 
