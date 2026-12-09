@@ -47,12 +47,24 @@ PERSON_TYPES = ("pm", "td", "freelancer", "internal", "vendor_contact", "directo
 VENDOR_KINDS = ("primary", "emergency")
 REQUEST_STAGES = ("intake", "td_assignment", "operations", "technical", "change_management")
 REQUEST_STATUSES = (
-    "open", "sent", "responded", "pending_approval", "approved", "rejected",
-    "deferred", "needs_confirmation", "dismissed",
+    "open",
+    "sent",
+    "responded",
+    "pending_approval",
+    "approved",
+    "rejected",
+    "deferred",
+    "needs_confirmation",
+    "dismissed",
 )
 CONFIRMATION_STATUSES = (
-    "pending", "approved", "rejected", "deferred", "needs_confirmation",
-    "write_failed", "written",
+    "pending",
+    "approved",
+    "rejected",
+    "deferred",
+    "needs_confirmation",
+    "write_failed",
+    "written",
 )
 SETTLEMENT_STATUSES = ("draft", "review", "confirmed", "closed")
 LINE_KINDS = ("freelance_labor", "td_fee", "equipment", "vendor")
@@ -330,6 +342,7 @@ class NotificationDelivery(TimestampMixin, Base):
 
 class ConfirmationQueueItem(TimestampMixin, UpdatedTimestampMixin, Base):
     """Human approval gate for proposed calendar changes."""
+
     __tablename__ = "confirmation_queue_items"
     __table_args__ = (
         enum_check("status", CONFIRMATION_STATUSES, "ck_confirmation_queue_status"),
@@ -431,6 +444,27 @@ class AgentRun(TimestampMixin, Base):
     error_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     correlation_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class OpsRun(TimestampMixin, Base):
+    """Durable record for scheduled and manual operations checks."""
+
+    __tablename__ = "ops_runs"
+    __table_args__ = (
+        Index("ix_ops_runs_started", "started_at"),
+        Index("ix_ops_runs_status", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_type: Mapped[str] = mapped_column(String(50), default="ops_briefing")
+    trigger_type: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(30))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    failure_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    briefing: Mapped[str | None] = mapped_column(String(10000), nullable=True)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    alert: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class AgentRunStep(TimestampMixin, Base):

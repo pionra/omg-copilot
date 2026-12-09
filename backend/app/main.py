@@ -36,7 +36,16 @@ from .mail import (
     people_email_map,
 )
 from .migrations import upgrade
-from .models import AgentRun, CalendarEvent, ConfirmationQueueItem, EventVersion, SupplementRequest
+from .models import (
+    AgentRun,
+    CalendarEvent,
+    ConfirmationQueueItem,
+    EventVersion,
+    OpsRun,
+    SupplementRequest,
+)
+from .ops import build_briefing, project_run, schedule_definitions
+from .ops import summary as ops_summary
 from .parser import CalendarParser
 from .settlement import (
     allowed_settlement_months,
@@ -362,10 +371,22 @@ class ChangeNotificationRequest(BaseModel):
     director_email: str | None = None
 
 
+class OpsRunRequest(BaseModel):
+    trigger: Literal["manual", "scheduled", "sync", "reset", "classify"] = "manual"
+    status: Literal["success", "failure"] = "success"
+    failure_reason: str | None = None
+
+
 def _settlement_authenticated(request: object) -> bool:
     # Starlette's Request is intentionally duck-typed to keep this helper small.
     cookies = getattr(request, "cookies", {})
     return hmac.compare_digest(str(cookies.get("omg_settlement", "")), settlement_token())
+
+
+def _ops_authenticated(request: Request) -> bool:
+    configured = os.getenv("ADMIN_PASSWORD", "")
+    supplied = request.headers.get("X-Admin-Password", "")
+    return bool(configured) and hmac.compare_digest(supplied, configured)
 
 
 def _supplement_event(event_id: str) -> dict[str, object]:
@@ -460,22 +481,27 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
                 current = calculate_settlement_from_events(period_month, _sync_store.load().events)
                 old_markers = {
                     (
-                        item.get("event_id"), item.get("version"),
-                        item.get("etag"), item.get("updated"),
+                        item.get("event_id"),
+                        item.get("version"),
+                        item.get("etag"),
+                        item.get("updated"),
                     )
                     for item in snapshot.get("event_evidence", [])
                 }
                 new_markers = {
                     (
-                        item.get("event_id"), item.get("version"),
-                        item.get("etag"), item.get("updated"),
+                        item.get("event_id"),
+                        item.get("version"),
+                        item.get("etag"),
+                        item.get("updated"),
                     )
                     for item in current.get("event_evidence", [])
                 }
                 if not old_markers:
                     old_markers = {
                         (
-                            line.get("event_id"), line.get("evidence", {}).get("version"),
+                            line.get("event_id"),
+                            line.get("evidence", {}).get("version"),
                             line.get("evidence", {}).get("etag"),
                             line.get("evidence", {}).get("updated"),
                         )
@@ -486,7 +512,8 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
                         **snapshot,
                         "post_close_changed": True,
                         "needs_review": [
-                            *snapshot.get("needs_review", []), {"reason": "마감 후 변경"}
+                            *snapshot.get("needs_review", []),
+                            {"reason": "마감 후 변경"},
                         ],
                     }
             except FileNotFoundError:
@@ -523,6 +550,7 @@ def close_settlement(
         raise HTTPException(status_code=422, detail="settlement has no calculable events")
     with SessionLocal.begin() as session:
         from .models import SettlementPeriod
+
         period = session.query(SettlementPeriod).filter_by(period_month=period_month).one_or_none()
         if period is not None and period.status == "closed":
             raise HTTPException(status_code=409, detail="settlement month is already closed")
@@ -858,6 +886,98 @@ def read_agent_runs(event_id: str | None = None) -> dict[str, object]:
             "count": len(runs),
             "runs": [project_agent_run(run) for run in runs],
         }
+
+
+def _require_ops(request: Request) -> None:
+    if not _ops_authenticated(request):
+        raise HTTPException(status_code=401, detail="admin authentication required")
+
+
+def _ops_events() -> list[dict[str, object]]:
+    try:
+        return list(_sync_store.load().events)
+    except FileNotFoundError:
+        return []
+
+
+@app.get("/ops/summary")
+def read_ops_summary(request: Request) -> dict[str, object]:
+    _require_ops(request)
+    with SessionLocal() as session:
+        return ops_summary(
+            events=_ops_events(),
+            parser=CalendarParser(),
+            session=session,
+            last_synced_at=_sync_health.last_synced_at,
+        )
+
+
+@app.get("/ops/schedule")
+def read_ops_schedule(request: Request) -> dict[str, object]:
+    _require_ops(request)
+    return {"timezone": "Asia/Seoul", "schedules": schedule_definitions()}
+
+
+@app.get("/ops/runs")
+def read_ops_runs(request: Request) -> dict[str, object]:
+    _require_ops(request)
+    with SessionLocal() as session:
+        runs = session.scalars(select(OpsRun).order_by(OpsRun.started_at.desc()).limit(200)).all()
+        return {"status": "success", "count": len(runs), "runs": [project_run(run) for run in runs]}
+
+
+@app.post("/ops/runs", status_code=201)
+def create_ops_run(payload: OpsRunRequest, request: Request) -> dict[str, object]:
+    _require_ops(request)
+    started = datetime.now(UTC)
+    with SessionLocal.begin() as session:
+        data = ops_summary(
+            events=_ops_events(),
+            parser=CalendarParser(),
+            session=session,
+            last_synced_at=_sync_health.last_synced_at,
+        )
+        briefing = build_briefing(data)
+        previous = session.scalar(
+            select(OpsRun)
+            .where(OpsRun.trigger_type == payload.trigger)
+            .order_by(OpsRun.started_at.desc())
+        )
+        recovered = (
+            payload.status == "success" and previous is not None and previous.status == "failure"
+        )
+        status = "recovered" if recovered else payload.status
+        reason = (
+            previous.failure_reason
+            if recovered and previous is not None
+            else payload.failure_reason
+        )
+        alert = (
+            payload.status == "failure"
+            or recovered
+            or data["caught_error_count_24h"] > 0
+            or data["gemini_failure_rate"] > 0.5
+        )
+        finished = datetime.now(UTC)
+        run = OpsRun(
+            run_type="ops_briefing",
+            trigger_type=payload.trigger,
+            status=status,
+            started_at=started,
+            finished_at=finished,
+            duration_ms=max(0, int((finished - started).total_seconds() * 1000)),
+            failure_reason=reason[:2000] if reason else None,
+            briefing=briefing,
+            result={
+                "summary": data,
+                "mail_adapter": os.getenv("MAIL_ADAPTER", "fake"),
+                "source_writes": 0,
+            },
+            alert=alert,
+        )
+        session.add(run)
+        session.flush()
+        return {"status": "recorded", "alert": alert, "run": project_run(run)}
 
 
 @app.post("/notifications/change", status_code=201)
