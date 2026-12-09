@@ -1,4 +1,5 @@
 """Rule-based extraction of the first calendar normalization fields."""
+
 from __future__ import annotations
 
 import copy
@@ -47,13 +48,15 @@ def _title(raw: dict[str, Any]) -> str:
 
 
 def _quote(raw: dict[str, Any]) -> int | None:
-    """Extract the final standalone number from the description as total quote."""
+    """Extract the supply-price quote; a trailing ``+VAT`` is separate."""
     description = raw.get("description", "")
     if not isinstance(description, str) or description.strip() == "This is an event reminder":
         return None
     lines = [line.strip() for line in description.replace("\u00a0", " ").splitlines()]
     for line in reversed(lines):
-        match = re.search(r"(\d+)\s*$", line)
+        # The final line is conventionally ``supply price+VAT``.  The first
+        # number is the quote used for margin calculations (SPEC 5.7).
+        match = re.search(r"(\d+)\s*(?:\+|$)", line)
         if match:
             return int(match.group(1))
     return None
@@ -139,8 +142,7 @@ def _location_fields(location: str, title: str) -> tuple[dict[str, Any], list[st
     groups = _split_hyphens(location)
     first_items = _items(groups[0]) if groups else []
     td_items = [
-        (name, detail) for name, detail in first_items
-        if detail and detail.startswith("TD")
+        (name, detail) for name, detail in first_items if detail and detail.startswith("TD")
     ]
     for td_name, td_detail in td_items:
         fee_match = re.fullmatch(r"TD\s*-\s*(\d+)", td_detail)
@@ -150,8 +152,7 @@ def _location_fields(location: str, title: str) -> tuple[dict[str, Any], list[st
     for group in data_groups:
         entries = _items(group)
         has_pay_entry = any(
-            _amount(detail)[0] is not None or _amount(detail)[1]
-            for _, detail in entries
+            _amount(detail)[0] is not None or _amount(detail)[1] for _, detail in entries
         )
         for name, detail in entries:
             if name == "규" and detail is None:
@@ -197,15 +198,21 @@ def _location_fields(location: str, title: str) -> tuple[dict[str, Any], list[st
         for group in groups:
             for extra_name, detail in _items(group):
                 if (
-                    detail and _amount(detail)[0] is not None
+                    detail
+                    and _amount(detail)[0] is not None
                     and group != groups[0]
                     and extra_name not in [p["name"] for p in pay]
                 ):
                     flags.append("내부직원 자리에 금액")
     if "형달팀" in location or ("형달" in title and "형달" not in vendor):
         vendor = ["형달팀"]
-    return {"td": td, "pay": pay, "internal": internal, "vendor": vendor,
-            "overseas": any(word in title for word in _OVERSEAS_KEYWORDS)}, flags
+    return {
+        "td": td,
+        "pay": pay,
+        "internal": internal,
+        "vendor": vendor,
+        "overseas": any(word in title for word in _OVERSEAS_KEYWORDS),
+    }, flags
 
 
 def _pm(title: str, category: str) -> str | None:
@@ -242,11 +249,13 @@ class CalendarParser:
             and not normalized["td"]
             and normalized["pm"] in {"추", "쩐", "종경"}
         ):
-            normalized["td"] = [{
-                "name": normalized["pm"],
-                "fee": None,
-                "inferred": True,
-            }]
+            normalized["td"] = [
+                {
+                    "name": normalized["pm"],
+                    "fee": None,
+                    "inferred": True,
+                }
+            ]
         normalized["unpaid_directors"] = [
             value.removeprefix("미지급 감독: ")
             for value in normalized["flags"]
