@@ -1,8 +1,10 @@
 """Environment-only runtime configuration for public and operations instances."""
+
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from .event_range import EventRange
 
@@ -27,6 +29,19 @@ class Settings:
     event_range: EventRange
     admin_email: str
     people_email_overrides: str
+    classify_since: datetime
+
+
+def classify_since() -> datetime:
+    """Return the UTC cutoff for automatic classify/review processing."""
+    value = os.getenv("OMG_CLASSIFY_SINCE", "").strip() or "1970-01-01T00:00:00+00:00"
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("OMG_CLASSIFY_SINCE must be a timezone-aware ISO datetime") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("OMG_CLASSIFY_SINCE must be timezone-aware")
+    return parsed.astimezone(UTC)
 
 
 def _float(name: str, default: float) -> float:
@@ -68,4 +83,5 @@ def settings() -> Settings:
         ),
         admin_email=os.getenv("ADMIN_EMAIL", ""),
         people_email_overrides=os.getenv("PEOPLE_EMAIL_OVERRIDES", ""),
+        classify_since=classify_since(),
     )

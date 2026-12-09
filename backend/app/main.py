@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -51,6 +51,7 @@ from .models import (
 from .ops import build_briefing, project_run, schedule_definitions
 from .ops import summary as ops_summary
 from .parser import CalendarParser
+from .scope import event_is_auto_classifiable, raw_event_projection
 from .settlement import (
     allowed_settlement_months,
     calculate_settlement_from_events,
@@ -238,6 +239,7 @@ _PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
 _fixture_overrides: dict[str, dict[str, object]] = {}
 _normalization_proposals: dict[str, dict[str, object]] = {}
+_try_records: dict[str, dict[str, object]] = {}
 upgrade(engine)
 _runtime_graph = build_graph()
 
@@ -252,7 +254,12 @@ def _fixture_source() -> FixtureCalendarSource:
 
 
 def _process_changed_event(event: dict[str, object]) -> None:
-    """Dispatch one sync change without changing the sync adapter itself."""
+    """Classify only new/changed events after the configured D-23 cutoff.
+
+    Older events remain raw until an administrator explicitly normalizes one.
+    """
+    if not event_is_auto_classifiable(event):
+        return
     private_properties: dict[str, object] = {}
     extended_properties = event.get("extendedProperties")
     if isinstance(extended_properties, dict) and isinstance(
@@ -352,6 +359,21 @@ class InputAssistantPreviewRequest(BaseModel):
     text: str
     target_date: str | None = None
     selected_event_id: str | None = None
+
+
+class TryPreviewRequest(BaseModel):
+    title: str
+    date: str
+    location: str = ""
+    description: str = ""
+
+
+class TryInsertRequest(TryPreviewRequest):
+    admin_password: str
+
+
+class TryStatusResponse(BaseModel):
+    event_id: str
 
 
 class InputAssistantApprovalRequest(BaseModel):
@@ -578,8 +600,12 @@ def close_settlement(
         period.calculation_snapshot = snapshot
         period.closed_at = datetime.now(UTC)
         session.flush()
-        return {"status": "closed", "period_id": period.id, "snapshot": snapshot,
-                "review_agent": SettlementReviewAgent().summarize(snapshot)}
+        return {
+            "status": "closed",
+            "period_id": period.id,
+            "snapshot": snapshot,
+            "review_agent": SettlementReviewAgent().summarize(snapshot),
+        }
 
 
 @app.get("/health")
@@ -749,6 +775,86 @@ def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict
     return approve_supplement(token, event, request.raw_text, inputter=request.inputter)
 
 
+@app.post("/try/preview")
+def try_preview(payload: TryPreviewRequest) -> dict[str, object]:
+    """Classify and review draft input without touching Calendar."""
+    from .agents.classify import classify_event
+    from .review import review_event
+
+    raw = {
+        "id": "try-preview",
+        "summary": payload.title,
+        "location": payload.location,
+        "description": payload.description,
+        "start": {"date": payload.date},
+        "end": {"date": payload.date},
+    }
+    classified = classify_event(raw)
+    reviewed = review_event(classified)
+    normalized = reviewed.get("normalized", classified.get("normalized", {}))
+    return {
+        "status": "preview",
+        "calendar_write": False,
+        "raw": raw,
+        "normalized": normalized,
+        "review": reviewed,
+        "evidence": normalized.get("evidence", {}),
+        "source": normalized.get("source", "rules"),
+        "confidence": normalized.get("confidence", {}),
+        "missing": reviewed.get("missing", normalized.get("missing", [])),
+    }
+
+
+@app.post("/try/calendar")
+def try_add_to_calendar(payload: TryInsertRequest) -> dict[str, object]:
+    """Insert only into the synthetic test calendar after administrator auth."""
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    event_id = f"try-{len(_try_records) + 1}"
+    now = datetime.now(UTC).isoformat()
+    raw = {
+        "id": event_id,
+        "summary": payload.title,
+        "location": payload.location,
+        "description": payload.description,
+        "start": {"date": payload.date},
+        "end": {"date": payload.date},
+        "created": now,
+        "updated": now,
+        "extendedProperties": {"private": {"omg_source": "/try"}},
+    }
+    _try_records[event_id] = {
+        "event": raw,
+        "inserted_at": now,
+        "stages": ["동기화 대기 중", "들어옴", "분류", "검수", "메일"],
+    }
+    return {
+        "status": "동기화 대기 중",
+        "event_id": event_id,
+        "calendar_write": True,
+        "source": "/try",
+    }
+
+
+@app.get("/try/calendar/{event_id}/status")
+def try_calendar_status(event_id: str) -> dict[str, object]:
+    record = _try_records.get(event_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="try event not found")
+    return {
+        "event_id": event_id,
+        "source": "/try",
+        "inserted_at": record["inserted_at"],
+        "stages": record["stages"],
+        "status": "메일",
+    }
+
+
+@app.get("/try/calendar/status")
+def try_calendar_status_collection() -> dict[str, object]:
+    return {"events": [{"event_id": key, **value} for key, value in _try_records.items()]}
+
+
 @app.post("/sync")
 def sync_calendar(request: SyncRequest) -> dict[str, object]:
     """Run either the explicit fixture seam or the read-only OAuth source."""
@@ -819,7 +925,10 @@ def read_board_events(
     parser = CalendarParser()
     events: list[dict[str, object]] = []
     for raw in snapshot.events:
-        normalized = parser.parse({"raw": raw})["normalized"]
+        if not event_is_auto_classifiable(raw):
+            normalized = raw_event_projection(raw)
+        else:
+            normalized = parser.parse({"raw": raw})["normalized"]
         if needs_normalization and not (
             normalized.get("source") in {"rules", "rules_fallback"}
             or normalized.get("missing")
@@ -860,6 +969,59 @@ def read_board_events(
     }
 
 
+@app.get("/board/new")
+def read_new_events() -> dict[str, object]:
+    try:
+        snapshot = _sync_store.load()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
+    events = []
+    for raw in snapshot.events:
+        if not event_is_auto_classifiable(raw):
+            continue
+        private = (
+            raw.get("extendedProperties", {}).get("private", {})
+            if isinstance(raw.get("extendedProperties"), dict)
+            else {}
+        )
+        source = (
+            "/try"
+            if isinstance(private, dict) and private.get("omg_source") == "/try"
+            else "캘린더 직접 입력"
+        )
+        events.append(
+            {
+                "event_id": raw.get("id"),
+                "title": raw.get("summary", "(제목 없음)"),
+                "received_at": raw.get("updated") or raw.get("created"),
+                "source": source,
+                "stage": "분류",
+            }
+        )
+    events.sort(key=lambda item: str(item["received_at"]), reverse=True)
+    for event_id, record in _try_records.items():
+        raw = cast(dict[str, Any], record["event"])
+        if not any(item["event_id"] == event_id for item in events):
+            events.append(
+                {
+                    "event_id": event_id,
+                    "title": raw.get("summary", "(제목 없음)"),
+                    "received_at": record["inserted_at"],
+                    "source": "/try",
+                    "stage": "동기화 대기 중",
+                }
+            )
+    events.sort(key=lambda item: str(item["received_at"]), reverse=True)
+    return {
+        "events": events,
+        "last_synced_at": snapshot.synced_at,
+        "provider_token": bool(snapshot.next_sync_token),
+        "limitation": None
+        if snapshot.next_sync_token
+        else "provider token 없음; 범위 재동기화 사용",
+    }
+
+
 @app.get("/board/events/{event_id}", response_model=None)
 def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
     """Return one immutable raw event plus its parser projection."""
@@ -873,7 +1035,11 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
     override = _fixture_overrides.get(event_id)
     if override:
         raw = {**raw, **override}
-    parsed = CalendarParser().parse({"raw": raw})
+    parsed = (
+        {"raw": raw, "normalized": raw_event_projection(raw)}
+        if not event_is_auto_classifiable(raw)
+        else CalendarParser().parse({"raw": raw})
+    )
     normalized = parsed["normalized"]
     return {
         "source": {
@@ -908,6 +1074,7 @@ def normalize_event(event_id: str, payload: NormalizationRequest) -> dict[str, o
     except (FileNotFoundError, StopIteration) as exc:
         raise HTTPException(status_code=404, detail="event not found") from exc
     from .agents.classify import classify_event
+
     previous = CalendarParser().parse({"raw": raw})["normalized"]
     proposal = {
         "event_id": event_id,
@@ -939,15 +1106,11 @@ def approve_normalization(
     if not isinstance(next_normalized, dict):
         raise HTTPException(status_code=500, detail="invalid normalization proposal")
     try:
-        current = next(
-            event for event in _sync_store.load().events if event.get("id") == event_id
-        )
+        current = next(event for event in _sync_store.load().events if event.get("id") == event_id)
     except (FileNotFoundError, StopIteration) as exc:
         raise HTTPException(status_code=404, detail="event not found") from exc
     existing_properties = current.get("extendedProperties")
-    extended_properties = (
-        dict(existing_properties) if isinstance(existing_properties, dict) else {}
-    )
+    extended_properties = dict(existing_properties) if isinstance(existing_properties, dict) else {}
     private_properties = extended_properties.get("private")
     private = dict(private_properties) if isinstance(private_properties, dict) else {}
     private["omg_normalized"] = next_normalized
@@ -960,9 +1123,10 @@ def approve_normalization(
         if event.get("id") == event_id
     )
     proposal["status"] = "approved"
-    proposal["calendar_updated"] = read_back.get("extendedProperties", {}).get("private", {}).get(
-        "omg_normalization_status"
-    ) == "approved"
+    proposal["calendar_updated"] = (
+        read_back.get("extendedProperties", {}).get("private", {}).get("omg_normalization_status")
+        == "approved"
+    )
     proposal["calendar_read_back"] = read_back
     return proposal
 
@@ -979,9 +1143,12 @@ def read_agent_runs(event_id: str | None = None, status: str | None = None) -> d
         rows = session.scalars(query.limit(200)).all()
         projected = [project_agent_run(run) for run in rows]
         if status:
-            projected = [run for run in projected if run.get("status") == status or (
-                status == "caught_error" and run.get("output_summary", {}).get("caught_error")
-            )]
+            projected = [
+                run
+                for run in projected
+                if run.get("status") == status
+                or (status == "caught_error" and run.get("output_summary", {}).get("caught_error"))
+            ]
         return {
             "status": "success",
             "status_filter": status,
@@ -997,7 +1164,7 @@ def _require_ops(request: Request) -> None:
 
 def _ops_events() -> list[dict[str, object]]:
     try:
-        return list(_sync_store.load().events)
+        return [event for event in _sync_store.load().events if event_is_auto_classifiable(event)]
     except FileNotFoundError:
         return []
 

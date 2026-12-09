@@ -8,6 +8,7 @@ type MissingEntry = string | { stage?: string | null; item?: string | null; owne
 type EventDetail = { source: { event_id: string; title: string; date: unknown; location: string; description: string }; raw: Record<string, unknown>; normalized: Record<string, unknown>; summary: { status: string; category: string; missing: MissingEntry[]; flags: string[] } };
 type AgentRun = { id: string; agent_name: string; trigger_type: string; status: string; started_at: string | null; finished_at: string | null; input_summary: Record<string, unknown>; output_summary: Record<string, unknown> };
 type NormalizationProposal = { event_id: string; previous: Record<string, unknown>; next: Record<string, unknown>; status: string; calendar_updated: boolean; calendar_read_back?: Record<string, unknown> };
+type NewEvent = { event_id: string; title: string; received_at: string; source: string; stage: string };
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const DEMO_PASSWORD = process.env.NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD ?? "";
 const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
@@ -38,6 +39,9 @@ export default function Home() {
   const [adminPassword, setAdminPassword] = useState("");
   const [proposal, setProposal] = useState<NormalizationProposal | null>(null);
   const [actionError, setActionError] = useState("");
+  const [newEventsTab, setNewEventsTab] = useState(false);
+  const [newEvents, setNewEvents] = useState<NewEvent[]>([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   useEffect(() => {
     const syncPath = () => setDetailId(eventIdFromPath());
@@ -69,6 +73,14 @@ export default function Home() {
       .catch(reason => { if (active) setError(reason instanceof Error ? reason.message : "일정 결과를 불러오지 못했습니다."); });
     return () => { active = false; };
   }, [category, status, needsNormalization, detailId, hydrated]);
+  useEffect(() => {
+    if (!newEventsTab) return;
+    let active = true;
+    const load = () => fetch(apiUrl("/board/new")).then(response => response.json()).then(payload => { if (active) { setNewEvents(payload.events ?? []); setLastSyncedAt(payload.last_synced_at ?? null); } }).catch(() => undefined);
+    void load();
+    const timer = window.setInterval(load, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [newEventsTab]);
   const groups = useMemo(() => Object.entries(events.reduce<Record<string, EventRow[]>>((acc, event) => { (acc[event.date] ??= []).push(event); return acc; }, {})), [events]);
   const rows = view === "date" ? groups.flatMap(([date, entries]) => entries.map(event => ({ ...event, displayDate: date }))) : [...events].sort((a, b) => a.title.localeCompare(b.title, "ko"));
   const openDetail = (eventId: string) => { window.history.pushState({}, "", `/events/${encodeURIComponent(eventId)}`); setDetailId(eventId); };
@@ -92,8 +104,9 @@ export default function Home() {
 
   if (detailId) return <main className="board-shell"><button className="back-button" onClick={goBack}>← 일정 보드로 돌아가기</button>{error ? <div className="notice error" role="alert">{error}</div> : detail ? <EventDetailView detail={detail} /> : <div className="notice">상세를 불러오는 중입니다.</div>}</main>;
   return <main className="board-shell">
-    <header className="board-header"><div className="board-heading"><p className="eyebrow">OMG OPERATIONS</p><h1>일정 보드</h1><p className="subtitle">중계 일정의 누락 정보를 확인하고 정산 초안을 준비하는 코파일럿입니다. 일정 보드에서 항목을 선택해 원문과 검수 상태를 확인하세요.</p><div className="assistant-link"><a className="primary-button" href="/assistant">입력 비서</a><a className="primary-button" href="/ops">운영 기록</a><a className="primary-button" href="/about">전체 흐름</a></div>{DEMO_PASSWORD ? <p className="demo-password">정산 데모 비밀번호: <code>{DEMO_PASSWORD}</code></p> : null}</div><div className="count-card"><strong>{events.length.toLocaleString()}</strong><span>/ {total.toLocaleString()}건 표시</span></div></header>
-    <section className="toolbar" aria-label="일정 보드 필터"><div className="segmented"><button className={view === "date" ? "selected" : ""} onClick={() => setView("date")}>일자별 보기</button><button className={view === "event" ? "selected" : ""} onClick={() => setView("event")}>이벤트별 보기</button></div><div className="filter-group">{categories.map(item => <button key={item.value} className={category === item.value ? "filter selected" : "filter"} onClick={() => setCategory(item.value)}>{item.label}</button>)}<button className={needsNormalization ? "filter selected" : "filter"} onClick={() => setNeedsNormalization(value => !value)}>정형화 필요</button></div></section>
+    <header className="board-header"><div className="board-heading"><p className="eyebrow">OMG OPERATIONS</p><h1>일정 보드</h1><p className="subtitle">중계 일정의 누락 정보를 확인하고 정산 초안을 준비하는 코파일럿입니다. 일정 보드에서 항목을 선택해 원문과 검수 상태를 확인하세요.</p><div className="assistant-link"><a className="primary-button" href="/try">일정 입력 테스트</a><a className="primary-button" href="/assistant">입력 비서</a><a className="primary-button" href="/ops">운영 기록</a><a className="primary-button" href="/about">전체 흐름</a></div>{DEMO_PASSWORD ? <p className="demo-password">정산 데모 비밀번호: <code>{DEMO_PASSWORD}</code></p> : null}</div><div className="count-card"><strong>{events.length.toLocaleString()}</strong><span>/ {total.toLocaleString()}건 표시</span></div></header>
+    <section className="toolbar" aria-label="일정 보드 필터"><div className="segmented"><button className={view === "date" ? "selected" : ""} onClick={() => setView("date")}>일자별 보기</button><button className={view === "event" ? "selected" : ""} onClick={() => setView("event")}>이벤트별 보기</button></div><div className="filter-group">{categories.map(item => <button key={item.value} className={category === item.value ? "filter selected" : "filter"} onClick={() => setCategory(item.value)}>{item.label}</button>)}<button className={needsNormalization ? "filter selected" : "filter"} onClick={() => setNeedsNormalization(value => !value)}>정형화 필요</button><button className={newEventsTab ? "filter selected" : "filter"} onClick={() => setNewEventsTab(value => !value)}>새로 들어온 일정</button></div></section>
+    {newEventsTab && <section className="detail-card" aria-label="새로 들어온 일정"><p>마지막 동기화 {lastSyncedAt ? new Date(lastSyncedAt).toLocaleTimeString("ko-KR") : "확인 중"}</p>{newEvents.map(event => <article className="event-card" key={event.event_id}><strong>{event.title}</strong><p>{event.received_at} · {event.source} · <span className="badge">{event.stage}</span></p></article>)}</section>}
     {needsNormalization ? <section className="detail-card normalization-controls"><label htmlFor="normalize-password">관리자 비밀번호</label><input id="normalize-password" type="password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} placeholder="실행 시 필요" />{actionError ? <p className="notice error" role="alert">{actionError}</p> : null}{proposal ? <NormalizationProposalView proposal={proposal} onApprove={() => decideNormalization(true)} onReject={() => decideNormalization(false)} /> : <p>정형화 필요 일정에서 정형화 실행을 선택하면 승인 전 변경안을 확인할 수 있습니다.</p>}</section> : null}
     <section className="status-legend" aria-label="상태 필터"><span className="legend-label">상태</span>{activeStatuses.map(item => <button type="button" className={`badge status-${item} ${status === item ? "selected" : ""}`} key={item} onClick={() => setStatus(status === item ? "all" : item)} aria-pressed={status === item}>{item}</button>)}<span className="badge disabled">보완 요청 · 예정</span><span className="badge disabled">정산 완료 · 예정</span></section>
     {error ? <div className="notice error" role="alert">{error}<small>동기화 후 다시 시도해 주세요.</small></div> : events.length === 0 ? <div className="notice" role="status">선택한 조건에 맞는 일정이 없습니다.</div> : <section className={view === "date" ? "event-list date-view" : "event-list"} aria-label="일정 목록">{rows.map(event => <article className="event-card" key={event.event_id} onClick={() => openDetail(event.event_id)}><div className="event-date">{event.displayDate ?? event.date}</div><div className="event-main"><div className="event-title-row"><h2>{event.title}</h2><span className={`badge status-${event.status}`}>{event.status}</span><span className="badge category">{event.category}</span></div><p className="event-meta">PM {event.summary.pm ?? "미지정"} · event_id <code>{event.event_id}</code></p>{needsNormalization ? <button type="button" className="secondary-button" onClick={eventClick => { eventClick.stopPropagation(); void runNormalization(event.event_id); }}>정형화 실행</button> : null}<details onClick={eventClick => eventClick.stopPropagation()}><summary>원문 추적</summary><p>제목: {event.source.title}<br />날짜: {event.source.date}<br />event_id: {event.source.event_id}</p></details></div></article>)}</section>}

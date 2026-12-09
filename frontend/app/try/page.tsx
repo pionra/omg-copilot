@@ -1,0 +1,46 @@
+"use client";
+
+import { useState } from "react";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
+
+type Preview = { normalized?: Record<string, unknown>; review?: Record<string, unknown>; missing?: unknown[]; evidence?: Record<string, unknown>; confidence?: Record<string, unknown>; source?: string; calendar_write?: boolean };
+
+const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-23", location: "추(TD)-희관(60)", description: "24일 공연" };
+const completeExample = { title: "자우림콘서트-추", date: "2026-12-18", location: "추(TD)-은석(100).상진(100).박성준(100).종인(100)", description: "올림픽홀\n12/17 세팅 쌍·이서·규\n12/18~20 공연\nEFP 3 (1700) cam3\n차량 4414\n견적 1000" };
+
+export default function TryPage() {
+  const [form, setForm] = useState(missingExample);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }));
+  const previewEvent = async () => {
+    setError(""); setMessage("");
+    const response = await fetch(apiUrl("/try/preview"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+    const payload = await response.json();
+    if (!response.ok) { setError(payload.detail ?? "미리보기에 실패했습니다."); return; }
+    setPreview(payload);
+  };
+  const addEvent = async () => {
+    setError(""); setMessage("");
+    const response = await fetch(apiUrl("/try/calendar"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, admin_password: password }) });
+    const payload = await response.json();
+    if (!response.ok) { setError(payload.detail ?? "테스트 캘린더 추가가 거절되었습니다."); return; }
+    setMessage(`${payload.status} · event_id ${payload.event_id}`);
+  };
+  return <main className="board-shell"><header className="board-header"><div className="board-heading"><p className="eyebrow">DEMO · INPUT</p><h1>일정 입력 테스트</h1><p className="subtitle">미리보기는 Calendar write 없이 classify → review를 실행합니다. 테스트 캘린더 추가는 관리자 인증 후에만 가능합니다.</p></div></header>
+    <section className="detail-card"><div className="assistant-link"><button className="secondary-button" onClick={() => setForm(missingExample)}>누락 일정 예시</button><button className="secondary-button" onClick={() => setForm(completeExample)}>완전한 자우림콘서트 원문</button></div>
+      <label htmlFor="try-title">제목</label><input id="try-title" value={form.title} onChange={event => update("title", event.target.value)} />
+      <label htmlFor="try-date">날짜</label><input id="try-date" type="date" value={form.date} onChange={event => update("date", event.target.value)} />
+      <label htmlFor="try-location">위치</label><input id="try-location" value={form.location} onChange={event => update("location", event.target.value)} />
+      <label htmlFor="try-description">설명</label><textarea id="try-description" value={form.description} onChange={event => update("description", event.target.value)} />
+      <div className="assistant-link"><button className="primary-button" onClick={() => void previewEvent()}>정형화 미리보기</button><button className="secondary-button" onClick={() => void addEvent()}>테스트 캘린더에 추가</button></div>
+      <label htmlFor="try-password">관리자 비밀번호 (캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
+      {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role="status">{message}</p>}
+    </section>
+    {preview && <section className="detail-card" aria-label="정형화 미리보기"><h2>정형화 결과 · Calendar write: {String(preview.calendar_write)}</h2><p>source: {preview.source ?? "rules"}</p><h3>근거</h3><pre>{JSON.stringify(preview.evidence ?? {}, null, 2)}</pre><h3>신뢰도</h3><pre>{JSON.stringify(preview.confidence ?? {}, null, 2)}</pre><h3>누락</h3><pre>{JSON.stringify(preview.missing ?? [], null, 2)}</pre><h3>JSON</h3><pre>{JSON.stringify(preview.normalized ?? preview.review, null, 2)}</pre></section>}
+  </main>;
+}
