@@ -23,6 +23,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   printf 'dry-run: update %s from %s (master)\n' "$LIVE_ROOT" "$REPO_URL"
   printf '%s\n' 'dry-run: would run git fetch/reset or clone, uv sync, npm ci, NODE_OPTIONS=--max-old-space-size=768 npm run build'
   printf '%s\n' 'dry-run: would restart omg-backend.service and omg-frontend.service only after all build steps succeed'
+  printf '%s\n' 'dry-run: after update, install systemd/omg-ops-briefing.service and .timer, chmod the runner, daemon-reload, enable omg-ops-briefing.timer'
   exit 0
 fi
 

@@ -133,8 +133,9 @@ ssh "$SERVER" 'sudo chown -R ubuntu:ubuntu /home/ubuntu/.cloudflared /home/ubunt
 
 ```sh
 ssh "$SERVER" 'sudo -u ubuntu REPO_URL=https://github.com/OWNER/REPOSITORY.git /home/ubuntu/omg-live/deploy/linux/update-live.sh'
-ssh "$SERVER" 'sudo cp /home/ubuntu/omg-live/systemd/*.service /etc/systemd/system/ && sudo cp /home/ubuntu/omg-live/systemd/*.timer /etc/systemd/system/ && sudo systemctl daemon-reload'
-ssh "$SERVER" 'sudo systemctl enable --now omg-backend.service omg-frontend.service cloudflared.service omg-reset-demo.timer'
+ssh "$SERVER" 'sudo cp /home/ubuntu/omg-live/systemd/*.service /etc/systemd/system/ && sudo cp /home/ubuntu/omg-live/systemd/*.timer /etc/systemd/system/ && sudo chmod 0755 /home/ubuntu/omg-live/deploy/linux/run-ops-briefing.sh && sudo systemctl daemon-reload'
+ssh "$SERVER" 'sudo systemctl enable --now omg-backend.service omg-frontend.service cloudflared.service omg-reset-demo.timer omg-ops-briefing.timer'
+ssh "$SERVER" 'sudo systemctl list-timers omg-ops-briefing.timer --no-pager'
 ```
 
 서버 `.env`에는 다음처럼 서버의 데이터·OAuth 파일 경로를 지정합니다. 실제 값과 비밀값은 이 문서, 로그, 커밋에 넣지 않습니다.

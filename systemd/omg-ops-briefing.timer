@@ -1,0 +1,11 @@
+[Unit]
+Description=OMG operations briefing at 08:30 and 18:30 Seoul time
+
+[Timer]
+OnCalendar=*-*-* 08:30:00 Asia/Seoul
+OnCalendar=*-*-* 18:30:00 Asia/Seoul
+Persistent=true
+Unit=omg-ops-briefing.service
+
+[Install]
+WantedBy=timers.target
