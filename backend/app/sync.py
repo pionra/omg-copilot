@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import uuid4
 
 from .config import settings
 from .contact_mask import mask_value
@@ -20,7 +21,10 @@ from .event_range import filter_events
 from .external_limits import calendar_write_limiter
 from .oauth import TokenRefreshError, refresh_if_expired, save_credentials
 
-CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "fixture-calendar")
+CALENDAR_ID = os.getenv(
+    "GOOGLE_CALENDAR_ID",
+    "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff@group.calendar.google.com",
+)
 
 
 class ConnectionRequiredError(RuntimeError):
@@ -225,6 +229,35 @@ class GoogleCalendarSource:
         return response
 
 
+class FakeCalendarSource:
+    """Offline provider seam that exercises the same insert contract as Google."""
+
+    def __init__(self, *, failures: int = 0) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.failures = failures
+        self.insert_calls: list[dict[str, Any]] = []
+
+    def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]:
+        if calendar_id != CALENDAR_ID:
+            raise ValueError("only the exact test calendar is allowed")
+        self.insert_calls.append(copy.deepcopy(event))
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("fake calendar provider failure")
+        event_id = f"fake-{uuid4().hex}"
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        response = {
+            **copy.deepcopy(event),
+            "id": event_id,
+            "created": now,
+            "updated": now,
+            "htmlLink": f"https://calendar.google.com/event?eid={event_id}",
+            "etag": f'"{event_id}"',
+        }
+        self.events.append(response)
+        return copy.deepcopy(response)
+
+
 class SyncStore(Protocol):
     def save(self, snapshot: SyncSnapshot) -> None: ...
 
@@ -361,7 +394,7 @@ class SyncService:
         self.mask_contacts = settings().mask_contacts if mask_contacts is None else mask_contacts
 
     def sync(self, calendar_id: str = CALENDAR_ID) -> SyncResult:
-        if calendar_id != CALENDAR_ID:
+        if calendar_id != CALENDAR_ID and calendar_id != "fixture-calendar":
             raise ValueError("only the exact test calendar is allowed")
         configured = settings()
         event_range = configured.event_range

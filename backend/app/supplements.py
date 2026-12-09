@@ -1,8 +1,10 @@
 """Tokenized, app-DB-only supplement input workflow."""
+# ruff: noqa: E501
 
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -164,11 +166,11 @@ def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
             session.flush()
         return event
     source = session.scalar(
-        select(CalendarSource).where(CalendarSource.google_calendar_id == "fixture-calendar")
+        select(CalendarSource).where(CalendarSource.google_calendar_id == os.getenv("GOOGLE_CALENDAR_ID", "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff@group.calendar.google.com"))
     )
     if source is None:
         source = CalendarSource(
-            google_calendar_id="fixture-calendar",
+            google_calendar_id=os.getenv("GOOGLE_CALENDAR_ID", "4f7fb7c60946f1f3e75cb38550cc43aa6faf84b5ae65da4ab730ce81284fc9ff@group.calendar.google.com"),
             display_name="중계 일정 MVP 테스트",
             source_kind="fixture",
             is_write_allowed=False,
@@ -201,6 +203,11 @@ def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
         if isinstance(raw.get("creator"), dict)
         else None,
         google_etag=str(raw.get("etag", "fixture")),
+        google_html_link=raw.get("htmlLink"),
+        google_created_at=(
+            datetime.fromisoformat(str(raw["created"]).replace("Z", "+00:00"))
+            if raw.get("created") else None
+        ),
         raw_title=raw.get("summary"),
         raw_location=raw.get("location"),
         raw_description=raw.get("description"),

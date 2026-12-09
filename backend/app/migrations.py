@@ -21,3 +21,13 @@ def upgrade(engine: Engine) -> None:
             connection.execute(
                 text("ALTER TABLE settlement_periods ADD COLUMN calculation_snapshot JSON")
             )
+    event_columns = {column["name"] for column in inspect(engine).get_columns("calendar_events")}
+    with engine.begin() as connection:
+        if "google_html_link" not in event_columns:
+            connection.execute(
+                text("ALTER TABLE calendar_events ADD COLUMN google_html_link VARCHAR(2000)")
+            )
+        if "google_created_at" not in event_columns:
+            connection.execute(
+                text("ALTER TABLE calendar_events ADD COLUMN google_created_at DATETIME")
+            )

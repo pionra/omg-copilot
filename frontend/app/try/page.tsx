@@ -6,7 +6,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
 
 type Preview = { normalized?: Record<string, unknown>; review?: Record<string, unknown>; missing?: unknown[]; evidence?: Record<string, unknown>; confidence?: Record<string, unknown>; source?: string; calendar_write?: boolean };
-type TryStatus = { event_id: string; inserted_at?: string; stages?: string[]; status?: string; source?: string };
+type TryStatus = { event_id: string; inserted_at?: string; stages?: string[]; status?: string; source?: string; htmlLink?: string; mail_unnecessary_reason?: string | null };
 
 const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-23", location: "추(TD)-희관(60)", description: "24일 공연" };
 const completeExample = { title: "자우림콘서트-추", date: "2026-12-18", location: "추(TD)-은석(100).상진(100).박성준(100).종인(100)", description: "올림픽홀\n12/17 세팅 쌍·이서·규\n12/18~20 공연\nEFP 3 (1700) cam3\n차량 4414\n견적 1000" };
@@ -62,7 +62,8 @@ export default function TryPage() {
       <div className="assistant-link"><button className="primary-button" onClick={() => void previewEvent()}>정형화 미리보기</button><button className="secondary-button" onClick={() => void addEvent()}>테스트 캘린더에 추가</button></div>
       <label htmlFor="try-password">관리자 비밀번호 (캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
       {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role="status">{message}</p>}
-      {tryStatus && <section className="detail-card" aria-label="캘린더 처리 상태"><h2>캘린더 처리 상태</h2><p>현재 단계: {tryStatus.status ?? "확인 중"}</p><ol>{(tryStatus.stages ?? []).map(stage => <li key={stage}>{stage}</li>)}</ol>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
+      {tryStatus && <section className="detail-card" aria-label="캘린더 처리 상태"><h2>캘린더 처리 상태</h2><p data-testid="try-status-top">현재 단계: {tryStatus.status ?? "확인 중"}</p></section>}
+      {tryStatus && <section className="detail-card" aria-label="현재 처리 단계"><p data-testid="try-status-bottom">현재 단계: {tryStatus.status ?? "확인 중"}</p>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{tryStatus.htmlLink && <p><a href={tryStatus.htmlLink}>Calendar 이벤트 열기</a></p>}{tryStatus.mail_unnecessary_reason && <p>메일 불필요: {tryStatus.mail_unnecessary_reason}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
       {!tryStatus && statusError && <p className="notice error" role="alert">처리 상태를 불러오지 못했습니다: {statusError}</p>}
     </section>
     {preview && <section className="detail-card" aria-label="정형화 미리보기"><h2>정형화 결과 · Calendar write: {String(preview.calendar_write)}</h2><p>source: {preview.source ?? "rules"}</p><h3>근거</h3><pre>{JSON.stringify(preview.evidence ?? {}, null, 2)}</pre><h3>신뢰도</h3><pre>{JSON.stringify(preview.confidence ?? {}, null, 2)}</pre><h3>누락</h3><pre>{JSON.stringify(preview.missing ?? [], null, 2)}</pre><h3>JSON</h3><pre>{JSON.stringify(preview.normalized ?? preview.review, null, 2)}</pre></section>}

@@ -1,11 +1,12 @@
 """FastAPI application boundary."""
+# ruff: noqa: E501
 
 import asyncio
 import hmac
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -65,7 +66,9 @@ from .supplements import create_link, read_link
 from .supplements import preview as preview_supplement
 from .sync import (
     CALENDAR_ID,
+    CalendarWriteService,
     ConnectionRequiredError,
+    FakeCalendarSource,
     FixtureCalendarSource,
     GoogleCalendarSource,
     MemorySyncStore,
@@ -240,7 +243,7 @@ _PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
 _fixture_overrides: dict[str, dict[str, object]] = {}
 _normalization_proposals: dict[str, dict[str, object]] = {}
-_try_records: dict[str, dict[str, object]] = {}
+
 upgrade(engine)
 _runtime_graph = build_graph()
 
@@ -259,14 +262,12 @@ def _process_changed_event(event: dict[str, object]) -> None:
 
     Older events remain raw until an administrator explicitly normalizes one.
     """
-    if not event_is_auto_classifiable(event):
-        return
-    private_properties: dict[str, object] = {}
+    private_properties = {}
     extended_properties = event.get("extendedProperties")
-    if isinstance(extended_properties, dict) and isinstance(
-        extended_properties.get("private"), dict
-    ):
+    if isinstance(extended_properties, dict) and isinstance(extended_properties.get("private"), dict):
         private_properties = extended_properties["private"]
+    if not event_is_auto_classifiable(event) and private_properties.get("omg_source") != "/try":
+        return
     with SessionLocal() as session:
         state: dict[str, object] = {
             "event": event,
@@ -814,52 +815,65 @@ def try_preview(payload: TryPreviewRequest) -> dict[str, object]:
 
 @app.post("/try/calendar")
 def try_add_to_calendar(payload: TryInsertRequest) -> dict[str, object]:
-    """Insert only into the synthetic test calendar after administrator auth."""
+    """Insert into the allowlisted test calendar after administrator auth."""
     if not admin_password_matches(payload.admin_password):
         raise HTTPException(status_code=403, detail="administrator authentication failed")
-    event_id = f"try-{len(_try_records) + 1}"
-    now = datetime.now(UTC).isoformat()
+    end_date = (datetime.fromisoformat(payload.date) + timedelta(days=1)).date().isoformat()
     raw = {
-        "id": event_id,
         "summary": payload.title,
         "location": payload.location,
         "description": payload.description,
         "start": {"date": payload.date},
-        "end": {"date": payload.date},
-        "created": now,
-        "updated": now,
+        "end": {"date": end_date},
         "extendedProperties": {"private": {"omg_source": "/try"}},
     }
-    _try_records[event_id] = {
-        "event": raw,
-        "inserted_at": now,
-        "stages": ["동기화 대기 중", "들어옴", "분류", "검수", "메일"],
-    }
-    return {
-        "status": "동기화 대기 중",
-        "event_id": event_id,
-        "calendar_write": True,
-        "source": "/try",
-    }
+    source: Any = GoogleCalendarSource() if os.getenv("CALENDAR_WRITE_MODE", "fake") == "live" else FakeCalendarSource()
+    try:
+        inserted = CalendarWriteService(source).insert(CALENDAR_ID, raw)
+        if not inserted or not inserted.get("id"):
+            raise RuntimeError("calendar provider returned no event id")
+    except Exception as exc:
+        return {"status": "failed", "calendar_write": False, "source": "/try", "failure_reason": str(exc)[:200]}
+    inserted = cast(dict[str, Any], inserted)
+    event_id = str(inserted["id"])
+    with SessionLocal.begin() as session:
+        from .supplements import _event_from_store
+        _event_from_store(session, inserted)
+    _process_changed_event(inserted)
+    return {"status": "동기화 대기 중", "event_id": event_id, "calendar_write": True,
+            "source": "/try", "htmlLink": inserted.get("htmlLink"), "created": inserted.get("created")}
 
 
 @app.get("/try/calendar/{event_id}/status")
 def try_calendar_status(event_id: str) -> dict[str, object]:
-    record = _try_records.get(event_id)
-    if record is None:
-        raise HTTPException(status_code=404, detail="try event not found")
-    return {
-        "event_id": event_id,
-        "source": "/try",
-        "inserted_at": record["inserted_at"],
-        "stages": record["stages"],
-        "status": "메일",
-    }
+    with SessionLocal() as session:
+        event = session.scalar(select(CalendarEvent).where(CalendarEvent.google_event_id == event_id))
+        if event is None:
+            raise HTTPException(status_code=404, detail="try event not found")
+        runs = session.scalars(select(AgentRun).where(AgentRun.calendar_event_id == event.id).order_by(AgentRun.started_at)).all()
+        by_name = {run.agent_name: run for run in runs}
+        stages = ["동기화 대기 중", "들어옴", "분류", "검수", "메일"]
+        names = [None, "orchestrator", "collector_parser", "review_supplement", "supplement_request"]
+        timestamps: dict[str, str | None] = {}
+        for stage, name in zip(stages, names):
+            finished = by_name[name].finished_at if name and name in by_name else None
+            timestamps[stage] = finished.isoformat() if finished is not None else None
+        current = "메일" if "supplement_request" in by_name else ("검수" if "review_supplement" in by_name else ("분류" if "collector_parser" in by_name else "들어옴"))
+        missing = by_name.get("review_supplement")
+        mail_reason = "누락 없음" if missing and (missing.output_summary or {}).get("missing_count") == 0 else None
+        inserted_at = cast(datetime | None, event.google_created_at or event.created_at)
+        if inserted_at is None:
+            raise HTTPException(status_code=500, detail="try event has no insertion timestamp")
+        return {"event_id": event_id, "source": "/try", "inserted_at": inserted_at.isoformat(),
+                "htmlLink": event.google_html_link, "stages": stages, "status": current, "stage_timestamps": timestamps,
+                "mail_unnecessary_reason": mail_reason}
 
 
 @app.get("/try/calendar/status")
 def try_calendar_status_collection() -> dict[str, object]:
-    return {"events": [{"event_id": key, **value} for key, value in _try_records.items()]}
+    with SessionLocal() as session:
+        ids = session.scalars(select(CalendarEvent.google_event_id).where(CalendarEvent.raw_extended_properties["private"]["omg_source"].as_string() == "/try")).all()
+    return {"events": [try_calendar_status(event_id) for event_id in ids]}
 
 
 @app.post("/sync")
@@ -1007,20 +1021,19 @@ def read_new_events() -> dict[str, object]:
             }
         )
     events.sort(key=lambda item: str(item["received_at"]), reverse=True)
-    for event_id, record in _try_records.items():
-        if not classify_configured:
-            continue
-        raw = cast(dict[str, Any], record["event"])
-        if not any(item["event_id"] == event_id for item in events):
-            events.append(
-                {
-                    "event_id": event_id,
-                    "title": raw.get("summary", "(제목 없음)"),
-                    "received_at": record["inserted_at"],
-                    "source": "/try",
-                    "stage": "동기화 대기 중",
-                }
-            )
+    if classify_configured:
+        with SessionLocal() as session:
+            try_events = session.scalars(select(CalendarEvent).where(
+                CalendarEvent.raw_extended_properties["private"]["omg_source"].as_string() == "/try"
+            )).all()
+        for stored in try_events:
+            if not any(item["event_id"] == stored.google_event_id for item in events):
+                received_at = cast(datetime | None, stored.google_created_at or stored.created_at)
+                if received_at is None:
+                    continue
+                events.append({"event_id": stored.google_event_id, "title": stored.raw_title or "(제목 없음)",
+                               "received_at": received_at.isoformat(),
+                               "source": "/try", "stage": "분류"})
     events.sort(key=lambda item: str(item["received_at"]), reverse=True)
     return {
         "events": events,

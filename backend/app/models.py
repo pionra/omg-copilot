@@ -131,6 +131,10 @@ class CalendarEvent(TimestampMixin, UpdatedTimestampMixin, Base):
     ical_uid: Mapped[str | None] = mapped_column(String(255), nullable=True)
     creator_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     google_etag: Mapped[str] = mapped_column(String(255))
+    google_html_link: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    google_created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     google_updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
