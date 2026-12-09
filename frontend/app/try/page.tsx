@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
 
 type Preview = { normalized?: Record<string, unknown>; review?: Record<string, unknown>; missing?: unknown[]; evidence?: Record<string, unknown>; confidence?: Record<string, unknown>; source?: string; calendar_write?: boolean };
+type TryStatus = { event_id: string; inserted_at?: string; stages?: string[]; status?: string; source?: string };
 
 const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-23", location: "추(TD)-희관(60)", description: "24일 공연" };
 const completeExample = { title: "자우림콘서트-추", date: "2026-12-18", location: "추(TD)-은석(100).상진(100).박성준(100).종인(100)", description: "올림픽홀\n12/17 세팅 쌍·이서·규\n12/18~20 공연\nEFP 3 (1700) cam3\n차량 4414\n견적 1000" };
@@ -16,6 +17,9 @@ export default function TryPage() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [eventId, setEventId] = useState<string | null>(null);
+  const [tryStatus, setTryStatus] = useState<TryStatus | null>(null);
+  const [statusError, setStatusError] = useState("");
   const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }));
   const previewEvent = async () => {
     setError(""); setMessage("");
@@ -29,8 +33,26 @@ export default function TryPage() {
     const response = await fetch(apiUrl("/try/calendar"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, admin_password: password }) });
     const payload = await response.json();
     if (!response.ok) { setError(payload.detail ?? "테스트 캘린더 추가가 거절되었습니다."); return; }
+    setTryStatus(null); setStatusError(""); setEventId(payload.event_id ?? null);
     setMessage(`${payload.status} · event_id ${payload.event_id}`);
   };
+  useEffect(() => {
+    if (!eventId) return;
+    let active = true;
+    const loadStatus = async () => {
+      try {
+        const response = await fetch(apiUrl(`/try/calendar/${encodeURIComponent(eventId)}/status`));
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail ?? `HTTP ${response.status}`);
+        if (active) { setTryStatus(payload as TryStatus); setStatusError(""); }
+      } catch (reason) {
+        if (active) setStatusError(reason instanceof Error ? reason.message : "처리 상태를 불러오지 못했습니다.");
+      }
+    };
+    void loadStatus();
+    const timer = window.setInterval(() => void loadStatus(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [eventId]);
   return <main className="board-shell"><header className="board-header"><div className="board-heading"><p className="eyebrow">DEMO · INPUT</p><h1>일정 입력 테스트</h1><p className="subtitle">미리보기는 Calendar write 없이 classify → review를 실행합니다. 테스트 캘린더 추가는 관리자 인증 후에만 가능합니다.</p></div></header>
     <section className="detail-card"><div className="assistant-link"><button className="secondary-button" onClick={() => setForm(missingExample)}>누락 일정 예시</button><button className="secondary-button" onClick={() => setForm(completeExample)}>완전한 자우림콘서트 원문</button></div>
       <label htmlFor="try-title">제목</label><input id="try-title" value={form.title} onChange={event => update("title", event.target.value)} />
@@ -40,6 +62,8 @@ export default function TryPage() {
       <div className="assistant-link"><button className="primary-button" onClick={() => void previewEvent()}>정형화 미리보기</button><button className="secondary-button" onClick={() => void addEvent()}>테스트 캘린더에 추가</button></div>
       <label htmlFor="try-password">관리자 비밀번호 (캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
       {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role="status">{message}</p>}
+      {tryStatus && <section className="detail-card" aria-label="캘린더 처리 상태"><h2>캘린더 처리 상태</h2><p>현재 단계: {tryStatus.status ?? "확인 중"}</p><ol>{(tryStatus.stages ?? []).map(stage => <li key={stage}>{stage}</li>)}</ol>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
+      {!tryStatus && statusError && <p className="notice error" role="alert">처리 상태를 불러오지 못했습니다: {statusError}</p>}
     </section>
     {preview && <section className="detail-card" aria-label="정형화 미리보기"><h2>정형화 결과 · Calendar write: {String(preview.calendar_write)}</h2><p>source: {preview.source ?? "rules"}</p><h3>근거</h3><pre>{JSON.stringify(preview.evidence ?? {}, null, 2)}</pre><h3>신뢰도</h3><pre>{JSON.stringify(preview.confidence ?? {}, null, 2)}</pre><h3>누락</h3><pre>{JSON.stringify(preview.missing ?? [], null, 2)}</pre><h3>JSON</h3><pre>{JSON.stringify(preview.normalized ?? preview.review, null, 2)}</pre></section>}
   </main>;

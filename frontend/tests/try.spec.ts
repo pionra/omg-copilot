@@ -43,6 +43,42 @@ test("try missing example displays four missing fields and location evidence", a
   await expect(result).not.toContainText("24일 공연");
 });
 
+test("try calendar add polls status and renders the pipeline", async ({ page }) => {
+  let statusCalls = 0;
+  await page.route("**/api/try/calendar", async route => {
+    await route.fulfill({ json: { status: "동기화 대기 중", event_id: "try-1", calendar_write: true } });
+  });
+  await page.route("**/api/try/calendar/try-1/status", async route => {
+    statusCalls += 1;
+    await route.fulfill({ json: {
+      event_id: "try-1",
+      source: "/try",
+      inserted_at: "2026-12-09T10:00:00Z",
+      stages: ["동기화 대기 중", "들어옴", "분류", "검수", "메일"],
+      status: "메일",
+    } });
+  });
+  await page.goto("/try");
+  await page.getByLabel("관리자 비밀번호 (캘린더 추가 시 필요)").fill("ops-secret");
+  await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
+  await expect(page.getByRole("status")).toContainText("동기화 대기 중");
+  await expect(page.getByRole("region", { name: "캘린더 처리 상태" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "캘린더 처리 상태" })).toContainText("메일");
+  await expect.poll(() => statusCalls, { timeout: 6500 }).toBe(2);
+});
+
+test("try calendar status polling shows a recoverable error", async ({ page }) => {
+  await page.route("**/api/try/calendar", async route => {
+    await route.fulfill({ json: { status: "동기화 대기 중", event_id: "try-error", calendar_write: true } });
+  });
+  await page.route("**/api/try/calendar/try-error/status", async route => {
+    await route.fulfill({ status: 503, json: { detail: "status service unavailable" } });
+  });
+  await page.goto("/try");
+  await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
+  await expect(page.locator("p.notice.error")).toContainText("status service unavailable");
+});
+
 test("board shows new events tab and sync marker", async ({ page }) => {
   await page.route("**/api/board/events**", route => route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } }));
   await page.route("**/api/board/new", route => route.fulfill({ json: { events: [{ event_id: "new-1", title: "새 일정", received_at: "2026-12-09T10:00:00Z", source: "캘린더 직접 입력", stage: "분류" }], last_synced_at: "2026-12-09T10:00:00Z" } }));
