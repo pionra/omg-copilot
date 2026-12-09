@@ -162,6 +162,14 @@
 
 ## D-20~D-22~D-21 진행 순서 및 운영 예약 — 확정 (2026-12-09, 사용자 Pion 지시)
 - 병렬 진행을 취소하고 순서를 D-20 → D-22 → D-21로 고정한다.
+
+## D-23 시연 범위 및 신규 일정 흐름 — 확정 (2026-12-09, 사용자 Pion 지시)
+- D-20~D-22는 check 승인 후 master 병합 완료 상태로 보존하며, D-23은 기존 카드의 후속 범위로 별도 구현한다.
+- `OMG_CLASSIFY_SINCE` 이후 캘린더 생성·수정 일정만 자동 classify → review → supplement_request 대상이다. 이전 일정은 `정형화 전(원본)`으로 표시하고 누락 판정·메일·확정 배지를 적용하지 않는다.
+- 과거 일정은 관리자 정형화 실행으로 개별 처리할 수 있다. 이벤트 상세·보드·`/ops/summary`·정산 확인 필요는 classify 기반 review 결과만 사용하고 예전 label-search `review.py` 경로는 제거한다.
+- 일정 입력 테스트 `/try`의 미리보기는 Calendar write 없이 classify → review 결과를 표시한다. 관리자 승인 시에만 테스트 캘린더에 삽입하고, 생성·동기화·분류·검수·메일 단계를 5초 폴링으로 표시한다.
+- 새 일정 탭은 `OMG_CLASSIFY_SINCE` 이후 최근 수정순으로 표시하며, 직접 캘린더 입력·`/try` 입력·앱 수정 출처와 처리 단계 및 마지막 동기화 시각을 표시한다. 증분 동기화는 20초 이내를 목표로 한다.
+- D-23 테스트의 Calendar write는 지정된 테스트 캘린더에만 허용하며, 메일은 fake 또는 `TEST_EMAIL_ALLOWLIST` 수신자만 허용한다. 배포와 실제 결제·회계 write는 범위 밖이고 배포는 사용자가 `omg-deploy`로 수행한다.
 - 공유 작업 폴더 `/Users/pion/kmu-agent/last_test/git`는 한 번에 한 카드만 사용한다. D-20 검수·병합이 끝날 때까지 다른 카드는 브랜치를 전환하지 않는다.
 - 현재 D-22 변경은 `feature/t_769028a1`에 커밋된 상태로 보존한다. 삭제하거나 stash하지 않는다. 작업 폴더를 `feature/t_28a06c1a`로 전환하고 clean 상태를 확인한 뒤 check가 D-20을 단독 재검수한다.
 - D-20 병합 후 `feature/t_769028a1`을 최신 `master`에 rebase 또는 master 병합하고, 일반 `make check`와 `MAIL_ADAPTER=fake make check`를 모두 통과시킨다.
