@@ -58,7 +58,7 @@ def _camera_items(text: str) -> tuple[list[dict[str, Any]], str | None]:
     return items, match.group(0)
 
 
-def parse_free_description(description: str) -> dict[str, Any]:
+def parse_free_description(description: str, *, location: str = "") -> dict[str, Any]:
     """Extract the v1.9 free-form description fields without network access."""
     text = "" if description == "This is an event reminder" else str(description or "")
     cameras, camera_evidence = _camera_items(text)
@@ -72,10 +72,11 @@ def parse_free_description(description: str) -> dict[str, Any]:
     vehicles = re.findall(r"\b(\d{3,4})\b", " ".join(vehicle_lines))
     assistant_match = re.search(r"보조\s*\d+", text)
     dolly_match = re.search(r"(?:달리|dolly)\s*\d+", text, re.I)
+    venue = location.strip()
     result: dict[str, Any] = {
-        "venue": _evidence(text.splitlines()[0].strip(), text.splitlines()[0].strip())
-        if text.splitlines()
-        else _evidence(None, ""),
+        # A Calendar location is the sole venue source.  Free-form prose such
+        # as "24일 공연" is a date note, not a venue assertion.
+        "venue": _evidence(venue, venue) if venue else _evidence(None, ""),
         "setup_date": _evidence(_date(text, ("세팅", "설치", "리허설")), text),
         "rehearsal_date": _evidence(_date(text, ("리허설",)), text),
         "show_date": _evidence(_date(text, ("공연", "쇼")), text),
@@ -109,7 +110,10 @@ def classify_event(
     raw: dict[str, Any], *, llm: Callable[[str], dict[str, Any]] | None = None
 ) -> dict[str, Any]:
     parser_output = CalendarParser().parse({"raw": raw})
-    description = parse_free_description(str(raw.get("description", "")))
+    description = parse_free_description(
+        str(raw.get("description", "")),
+        location=str(raw.get("location", "") or ""),
+    )
     normalized = copy.deepcopy(parser_output["normalized"])
     # Description extraction is additive: a sparse free-form result must not
     # erase a value already recovered by the stable parser (notably quotes).

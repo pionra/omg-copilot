@@ -48,7 +48,7 @@ def _stage(number: int, checks: list[tuple[str, str, str | None]]) -> dict[str, 
     }
 
 
-def review_event(parsed: dict[str, Any]) -> dict[str, Any]:
+def review_event(parsed: dict[str, Any], *, include_optional: bool = True) -> dict[str, Any]:
     """Return a stable, non-mutating review result for one parser output.
 
     Only values explicitly present in raw or normalized input are considered;
@@ -146,6 +146,13 @@ def review_event(parsed: dict[str, Any]) -> dict[str, Any]:
           "; ".join(value for value in (change_evidence, effective_evidence) if value) or None)],
     )
     stages = [stage1, stage2, stage3, stage4, stage5]
+    if not include_optional:
+        # The input demo intentionally asks only for the core scheduling
+        # fields.  Keep the full stage model available elsewhere, but do not
+        # turn absent equipment/rental/vehicle/change notes into demo misses.
+        for stage in stages[3:]:
+            stage["missing"] = []
+            stage["status"] = "optional"
     missing = [item for stage in stages for item in stage["missing"]]
     return {
         "raw": raw_copy,

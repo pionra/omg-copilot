@@ -27,6 +27,26 @@ def test_try_preview_is_read_only_and_returns_review_contract(
     assert main_module._try_records == {}
 
 
+def test_try_preview_missing_example_has_four_required_fields_and_preserves_location() -> None:
+    response = TestClient(app).post(
+        "/try/preview",
+        json={
+            "title": "크리스마스콘서트-추(EFP)",
+            "date": "2026-12-23",
+            "location": "추(TD)-희관(60)",
+            "description": "24일 공연",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["item"] for item in body["missing"]] == [
+        "장소", "세팅일·공연일 구분", "카메라 수량", "견적",
+    ]
+    assert body["normalized"]["venue"] == "추(TD)-희관(60)"
+    assert body["evidence"]["venue"]["value"] == "추(TD)-희관(60)"
+    assert body["evidence"]["venue"]["value"] != "24일 공연"
+
+
 def test_try_calendar_requires_admin_and_reports_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ADMIN_PASSWORD", "demo-secret")
     payload = {"title": "테스트", "date": "2026-12-23", "location": "", "description": ""}

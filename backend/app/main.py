@@ -790,8 +790,14 @@ def try_preview(payload: TryPreviewRequest) -> dict[str, object]:
         "end": {"date": payload.date},
     }
     classified = classify_event(raw)
-    reviewed = review_event(classified)
-    normalized = reviewed.get("normalized", classified.get("normalized", {}))
+    reviewed = review_event(classified, include_optional=False)
+    normalized = classified.get("normalized", {})
+    if not isinstance(normalized, dict):
+        normalized = {}
+    # The preview contract is the source of truth for the displayed review;
+    # replace the parser's initial review projection with the demo-scoped one.
+    normalized["review"] = reviewed
+    normalized["missing"] = reviewed.get("missing", [])
     return {
         "status": "preview",
         "calendar_write": False,
