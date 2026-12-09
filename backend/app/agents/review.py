@@ -24,6 +24,22 @@ def review_classification(
                 normalized.pop(field, None)
             elif float(item.get("confidence", 1.0)) < THRESHOLD:
                 issues.append({"field": field, "reason": "low_confidence"})
+    # classify_event keeps scalar compatibility while storing provenance in
+    # normalized.evidence/confidence. Review both representations.
+    evidence_map = normalized.get("evidence", {})
+    confidence_map = normalized.get("confidence", {})
+    if isinstance(evidence_map, dict):
+        for field, metadata in evidence_map.items():
+            evidence = metadata.get("evidence") if isinstance(metadata, dict) else metadata
+            if not evidence and field in normalized:
+                discarded.append(field)
+                normalized.pop(field, None)
+    if isinstance(confidence_map, dict):
+        for field, confidence in confidence_map.items():
+            if field in normalized and float(confidence) < THRESHOLD:
+                issue = {"field": field, "reason": "low_confidence"}
+                if issue not in issues:
+                    issues.append(issue)
     operators = _value(normalized.get("camera_operators"))
     total = _value(normalized.get("total_camera_count"))
     if isinstance(operators, int) and isinstance(total, int) and operators > total:

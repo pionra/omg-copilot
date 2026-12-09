@@ -130,6 +130,9 @@ def _amount(detail: str | None) -> tuple[int | None, str | None]:
         return (int(role_match.group(2)) if role_match.group(2) else None), role_match.group(1)
     if re.fullmatch(r"\d+", detail):
         return int(detail), None
+    dolly_match = re.fullmatch(r"(?:달리|dolly)\s*(\d+)", detail, re.IGNORECASE)
+    if dolly_match:
+        return int(dolly_match.group(1)), "달리"
     return None, None
 
 

@@ -111,7 +111,11 @@ def classify_event(
     parser_output = CalendarParser().parse({"raw": raw})
     description = parse_free_description(str(raw.get("description", "")))
     normalized = copy.deepcopy(parser_output["normalized"])
-    normalized.update(description)
+    # Description extraction is additive: a sparse free-form result must not
+    # erase a value already recovered by the stable parser (notably quotes).
+    for key, value in description.items():
+        if key not in normalized or not isinstance(value, dict) or value.get("value") is not None:
+            normalized[key] = value
     # Keep stable scalar fields compatible with the existing parser contract;
     # retain provenance in the dedicated evidence map.
     normalized["evidence"] = {
@@ -136,7 +140,7 @@ def classify_event(
         "recording",
     ):
         item = description.get(scalar)
-        if isinstance(item, dict):
+        if isinstance(item, dict) and (item.get("value") is not None or scalar not in normalized):
             normalized[scalar] = item.get("value")
     normalized["source"] = "gemini" if llm else "rules"
     normalized["confidence"] = {
