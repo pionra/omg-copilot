@@ -1,0 +1,5 @@
+[
+  {"id":"sandeul","title":"산들","start":"2026-12-01","description":"블루스퀘어\nEFP2\ncam2\n3000+300","expect":{"total_camera_count":2,"camera_operators":2,"unmanned_cameras":0,"quote":3000,"vat":300}},
+  {"id":"berry","title":"베리베리","start":"2026-12-02","description":"올림픽홀\nEFP 4+짐벌1+셀프캠2\ncam4(짐벌1포함)\n1700 차량\n3000+300","expect":{"total_camera_count":7,"camera_operators":4,"unmanned_cameras":3,"quote":3000,"vat":300}},
+  {"id":"10cm","title":"10cm","start":"2026-12-03","description":"악스홀\nEFP 6\ncam5\n3000+300","expect":{"total_camera_count":6,"camera_operators":5,"unmanned_cameras":1,"quote":3000,"vat":300}}
+]
