@@ -159,3 +159,12 @@
 - Gemini 어댑터는 MediaRecorder 음성 blob 또는 텍스트를 입력으로 받아 받아쓰기 문장과 구조화 추출 JSON을 함께 반환한다. 서버에서 JSON 응답 스키마를 재검증한다.
 - `GEMINI_API_KEY`가 없으면 기존처럼 규칙 파서 fallback으로 동작하며 앱을 중단하지 않는다.
 - 테스트는 fake 어댑터만 사용한다. 실제 키 검증은 check가 짧은 텍스트 1건과 짧은 음성 1건의 추출 결과만 확인하며, 캘린더 반영은 하지 않는다.
+
+## D-20~D-22~D-21 진행 순서 및 운영 예약 — 확정 (2026-12-09, 사용자 Pion 지시)
+- 병렬 진행을 취소하고 순서를 D-20 → D-22 → D-21로 고정한다.
+- 공유 작업 폴더 `/Users/pion/kmu-agent/last_test/git`는 한 번에 한 카드만 사용한다. D-20 검수·병합이 끝날 때까지 다른 카드는 브랜치를 전환하지 않는다.
+- 현재 D-22 변경은 `feature/t_769028a1`에 커밋된 상태로 보존한다. 삭제하거나 stash하지 않는다. 작업 폴더를 `feature/t_28a06c1a`로 전환하고 clean 상태를 확인한 뒤 check가 D-20을 단독 재검수한다.
+- D-20 병합 후 `feature/t_769028a1`을 최신 `master`에 rebase 또는 master 병합하고, 일반 `make check`와 `MAIL_ADAPTER=fake make check`를 모두 통과시킨다.
+- `ops/SOUL.md`는 사용자가 Hermes 프로필에 직접 만든다. 저장소에는 동일한 운영 지침을 보호 대상이 아닌 `docs/ops-agent-instructions.md`로 둔다. check는 저장소의 `docs/ops-agent-instructions.md`를 확인하며 `ops/SOUL.md` 존재 여부는 검수 기준에서 제외한다.
+- 예약 실행은 `omg-ops-briefing.timer` systemd timer로 제공하며 Asia/Seoul 기준 08:30과 18:30에 각각 `POST /ops/schedule/{ops_morning|ops_evening}/run`을 호출한다. 설치 단계는 `deploy/linux`와 `update-live.sh`에 기록한다. Hermes ops는 그 위에서 summary를 읽고 판단·브리핑하는 에이전트 역할을 한다.
+- 카드가 check 승인 후 master에 병합될 때마다 사용자에게 알리고, 사용자가 `omg-deploy`를 직접 실행한다. PM은 배포를 수행하지 않는다.
