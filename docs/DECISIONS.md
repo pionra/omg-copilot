@@ -168,3 +168,9 @@
 - `ops/SOUL.md`는 사용자가 Hermes 프로필에 직접 만든다. 저장소에는 동일한 운영 지침을 보호 대상이 아닌 `docs/ops-agent-instructions.md`로 둔다. check는 저장소의 `docs/ops-agent-instructions.md`를 확인하며 `ops/SOUL.md` 존재 여부는 검수 기준에서 제외한다.
 - 예약 실행은 `omg-ops-briefing.timer` systemd timer로 제공하며 Asia/Seoul 기준 08:30과 18:30에 각각 `POST /ops/schedule/{ops_morning|ops_evening}/run`을 호출한다. 설치 단계는 `deploy/linux`와 `update-live.sh`에 기록한다. Hermes ops는 그 위에서 summary를 읽고 판단·브리핑하는 에이전트 역할을 한다.
 - 카드가 check 승인 후 master에 병합될 때마다 사용자에게 알리고, 사용자가 `omg-deploy`를 직접 실행한다. PM은 배포를 수행하지 않는다.
+
+## D-21 정산 보강 결정 — 확정 (2026-12-09, 사용자 Pion 지시)
+- 위치 표기의 `이름(TD)`처럼 비용이 없는 TD는 정상 상태로 본다. 확인 필요/미지급 감독으로 올리지 않는다. `TD` 비용 표기가 있으나 금액을 읽지 못한 경우에만 확인 필요로 올린다.
+- `settlement_review`는 실제 에이전트로 구현한다. Gemini에는 코드가 계산한 사람별 합계·장비비·업체비·견적 대비 비율·확인 필요 목록만 전달하고, 3~5줄 요약을 받는다.
+- Gemini 응답에 계산 입력에 없는 숫자가 포함되면 응답을 폐기하고 규칙 기반 요약으로 대체하며 `caught_error`를 기록한다. 정산 API와 화면 상단에는 `정산 검토 에이전트` 카드를 표시하고 출처를 `LLM` 또는 `규칙`으로 구분한다.
+- 2026-10 정산 회귀 기준은 산들·베리베리·10cm의 비용 없는 TD를 확인 필요에서 제외하고, 10cm 외주 합계 1055를 유지하며, 새 숫자 혼입 요약을 규칙 요약으로 대체하는 것이다.
