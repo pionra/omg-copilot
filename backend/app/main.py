@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from .agents.settlement_review import SettlementReviewAgent
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
@@ -236,6 +237,7 @@ _FIXTURE_PATH = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026
 _PEOPLE_PATH = Path(__file__).parents[2] / "fixtures" / "master" / "people.json"
 _sync_store = MemorySyncStore()
 _fixture_overrides: dict[str, dict[str, object]] = {}
+_normalization_proposals: dict[str, dict[str, object]] = {}
 upgrade(engine)
 _runtime_graph = build_graph()
 
@@ -334,6 +336,15 @@ class ConfirmationDecisionRequest(BaseModel):
 class VoiceInputRequest(BaseModel):
     admin_password: str
     audio_text: str
+
+
+class NormalizationRequest(BaseModel):
+    admin_password: str
+
+
+class NormalizationApprovalRequest(BaseModel):
+    admin_password: str
+    approved: bool = True
 
 
 class InputAssistantPreviewRequest(BaseModel):
@@ -521,10 +532,12 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
                     }
             except FileNotFoundError:
                 pass
+        review = SettlementReviewAgent().summarize(snapshot)
         return {
             "period_month": period_month,
             "status": period.status if period else "draft",
             "snapshot": snapshot,
+            "review_agent": review,
         }
 
 
@@ -565,7 +578,8 @@ def close_settlement(
         period.calculation_snapshot = snapshot
         period.closed_at = datetime.now(UTC)
         session.flush()
-        return {"status": "closed", "period_id": period.id, "snapshot": snapshot}
+        return {"status": "closed", "period_id": period.id, "snapshot": snapshot,
+                "review_agent": SettlementReviewAgent().summarize(snapshot)}
 
 
 @app.get("/health")
@@ -795,6 +809,7 @@ def read_sync_snapshot() -> dict[str, object]:
 def read_board_events(
     category: Literal["all", "중계", "음향", "송출"] = "all",
     status: Literal["all", "확정", "예정", "취소예정", "취소", "초안"] = "all",
+    needs_normalization: bool = False,
 ) -> dict[str, object]:
     """Project the temporary sync snapshot into a read-only board contract."""
     try:
@@ -805,6 +820,12 @@ def read_board_events(
     events: list[dict[str, object]] = []
     for raw in snapshot.events:
         normalized = parser.parse({"raw": raw})["normalized"]
+        if needs_normalization and not (
+            normalized.get("source") in {"rules", "rules_fallback"}
+            or normalized.get("missing")
+            or normalized.get("category") in {None, "미분류"}
+        ):
+            continue
         if category != "all" and normalized["category"] != category:
             continue
         if status != "all" and normalized["status"] != status:
@@ -834,6 +855,7 @@ def read_board_events(
         "total_count": snapshot.count,
         "category": category,
         "filter_status": status,
+        "needs_normalization": needs_normalization,
         "events": events,
     }
 
@@ -874,20 +896,61 @@ def _event_not_found(event_id: str) -> JSONResponse:
     return JSONResponse(status_code=404, content=content)
 
 
+@app.post("/board/events/{event_id}/normalize")
+def normalize_event(event_id: str, payload: NormalizationRequest) -> dict[str, object]:
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    try:
+        raw = next(event for event in _sync_store.load().events if event.get("id") == event_id)
+    except (FileNotFoundError, StopIteration) as exc:
+        raise HTTPException(status_code=404, detail="event not found") from exc
+    from .agents.classify import classify_event
+    previous = CalendarParser().parse({"raw": raw})["normalized"]
+    proposal = {
+        "event_id": event_id,
+        "previous": previous,
+        "next": classify_event(raw)["normalized"],
+        "calendar_updated": False,
+        "status": "pending_approval",
+    }
+    _normalization_proposals[event_id] = proposal
+    return proposal
+
+
+@app.post("/board/events/{event_id}/normalize/approve")
+def approve_normalization(
+    event_id: str, payload: NormalizationApprovalRequest
+) -> dict[str, object]:
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    proposal = _normalization_proposals.get(event_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="normalization proposal not found")
+    proposal["status"] = "approved" if payload.approved else "rejected"
+    proposal["calendar_updated"] = False
+    return proposal
+
+
 @app.get("/agent-runs")
-def read_agent_runs(event_id: str | None = None) -> dict[str, object]:
-    """Return safe, chronological M3-M4 processing records for the log screen."""
+def read_agent_runs(event_id: str | None = None, status: str | None = None) -> dict[str, object]:
+    """Return safe, chronological processing records for the log screen."""
     from sqlalchemy import select
 
     with SessionLocal() as session:
         query = select(AgentRun).order_by(AgentRun.started_at, AgentRun.created_at)
         if event_id:
             query = query.where(AgentRun.calendar_event_id == event_id)
-        runs = session.scalars(query.limit(200)).all()
+        rows = session.scalars(query.limit(200)).all()
+        projected = [project_agent_run(run) for run in rows]
+        if status:
+            projected = [run for run in projected if run.get("status") == status or (
+                status == "caught_error" and run.get("output_summary", {}).get("caught_error")
+            )]
         return {
             "status": "success",
-            "count": len(runs),
-            "runs": [project_agent_run(run) for run in runs],
+            "status_filter": status,
+            "count": len(projected),
+            "runs": projected,
         }
 
 

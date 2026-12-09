@@ -9,7 +9,7 @@ type Evidence = { event_id?: string; title?: string; start?: string; end?: strin
 type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string; evidence?: Evidence };
 type Cost = Evidence & { name?: string };
 type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[]; equipment_total_manwon?: number; vendor_total_manwon?: number; equipment?: Cost[]; vendors?: Cost[]; quote_total_manwon?: number; labor_ratio_percent?: number | null; equipment_ratio_percent?: number | null; event_evidence?: Evidence[]; needs_review?: { reason?: string; title?: string; event_id?: string }[]; excluded_event_count?: number; post_close_changed?: boolean };
-type Period = { period_month: string; status: string; snapshot: Snapshot | null };
+type Period = { period_month: string; status: string; snapshot: Snapshot | null; review_agent?: { source: string; lines: string[]; caught_error?: string | null } };
 
 function won(value: number | undefined) { return `${(value ?? 0).toLocaleString("ko-KR")}만원`; }
 function ratio(value: number | null | undefined) { return value == null ? "확인 필요" : `${value.toLocaleString("ko-KR")}％`; }
@@ -70,6 +70,7 @@ export default function SettlementPage({ params }: { params: { period: string } 
     {!authenticated ? <section className="settlement-card auth-card"><h2>정산 담당자 인증</h2><p>비밀번호는 서버에서만 검증되며 브라우저에 저장되지 않습니다.</p><form onSubmit={authenticate}><label htmlFor="settlement-password">정산 비밀번호</label><input id="settlement-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required /><button type="submit" disabled={busy}>{busy ? "확인 중…" : "인증하고 조회"}</button></form>{error && <div className="notice error" role="alert">{error}</div>}</section> : <>
       <section className="settlement-toolbar"><label htmlFor="settlement-month">정산 월</label><select id="settlement-month" value={period} onChange={event => { setPeriod(event.target.value); load(event.target.value); }}>{months.map(month => <option value={month} key={month}>{month}</option>)}</select><button type="button" onClick={() => load()} disabled={busy}>새로고침</button></section>
       {error && <div className="notice error" role="alert">{error}</div>}
+      {data?.review_agent && <section className="settlement-card review-agent-card" aria-label="정산 검토 에이전트"><div className="section-heading"><h2>정산 검토 에이전트</h2><span className="badge category">출처: {data.review_agent.source}</span></div><ul>{data.review_agent.lines.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul>{data.review_agent.caught_error && <p className="notice error">caught_error: {data.review_agent.caught_error} · 규칙 기반 요약으로 대체</p>}</section>}
       {!snapshot && <section className="notice" role="status"><strong>아직 마감되지 않은 월입니다</strong><p>정산 입력을 확인한 뒤 월 마감을 실행하세요.</p></section>}
       {snapshot && <SettlementSummary snapshot={snapshot} />}
       {snapshot?.post_close_changed && <div className="notice error" role="alert">마감 후 변경</div>}
