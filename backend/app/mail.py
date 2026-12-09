@@ -111,6 +111,30 @@ class MailAdapter(Protocol):
         ...
 
 
+_fake_mail_outbox: list[dict[str, str]] = []
+
+
+class FakeMailAdapter:
+    """Offline adapter that records synthetic payloads without network writes."""
+
+    def send(self, recipient: str, subject: str, body: str) -> str:
+        message_id = f"fake-{len(_fake_mail_outbox) + 1}"
+        _fake_mail_outbox.append(
+            {"message_id": message_id, "recipient": recipient, "subject": subject, "body": body}
+        )
+        return message_id
+
+
+def fake_mail_payload(message_id: str | None) -> dict[str, str] | None:
+    """Return a copy of a recorded fake payload for an operations read-back."""
+    if not message_id:
+        return None
+    for payload in reversed(_fake_mail_outbox):
+        if payload["message_id"] == message_id:
+            return dict(payload)
+    return None
+
+
 class GmailApiMailAdapter:
     """Gmail API adapter. The service is injected to keep tests offline."""
 
@@ -175,6 +199,7 @@ class DeliveryResult:
     outcome: DeliveryOutcome
     recipient: str | None
     delivery_id: str
+    provider_message_id: str | None = None
 
 
 def mask_email(email: str | None) -> str:
@@ -277,4 +302,4 @@ class SupplementMailService:
                 outcome = DeliveryOutcome.SENT
         session.add(record)
         session.flush()
-        return DeliveryResult(outcome, recipient, record.id)
+        return DeliveryResult(outcome, recipient, record.id, record.provider_message_id)

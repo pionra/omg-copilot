@@ -48,6 +48,8 @@ def test_ops_schedule_has_two_seoul_runs():
 
 def test_manual_ops_run_is_recorded_and_read_back(monkeypatch):
     monkeypatch.setenv("ADMIN_PASSWORD", "ops-secret")
+    monkeypatch.setenv("ADMIN_EMAIL", "ops@example.test")
+    monkeypatch.setenv("TEST_EMAIL_ALLOWLIST", "ops@example.test")
     with TestClient(app) as client:
         response = client.post(
             "/ops/runs", headers={"X-Admin-Password": "ops-secret"}, json={"trigger": "manual"}
@@ -60,6 +62,24 @@ def test_manual_ops_run_is_recorded_and_read_back(monkeypatch):
     )
     assert response.json()["run"]["duration_ms"] >= 0
     assert response.json()["run"]["briefing"]
+    assert response.json()["run"]["result"]["mail"]["outcome"] == "sent"
+    assert response.json()["run"]["result"]["mail"]["payload_recorded"] is True
+
+
+def test_scheduled_endpoint_sends_fake_mail_and_reads_back(monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "ops-secret")
+    monkeypatch.setenv("ADMIN_EMAIL", "ops@example.test")
+    monkeypatch.setenv("TEST_EMAIL_ALLOWLIST", "ops@example.test")
+    with TestClient(app) as client:
+        response = client.post(
+            "/ops/schedule/ops_morning/run", headers={"X-Admin-Password": "ops-secret"}
+        )
+        read_back = client.get("/ops/runs", headers={"X-Admin-Password": "ops-secret"})
+    assert response.status_code == 201
+    run = response.json()["run"]
+    assert run["trigger_type"] == "scheduled"
+    assert run["result"]["mail"]["outcome"] == "sent"
+    assert any(item["id"] == run["id"] for item in read_back.json()["runs"])
 
 
 def test_sync_failure_alert_and_recovery_are_recorded(monkeypatch):

@@ -29,10 +29,13 @@ from .input_assistant import (
 )
 from .m6 import VoiceInputService, VoiceRateLimitError, project_agent_run
 from .mail import (
+    FakeMailAdapter,
     RecipientCandidate,
     SupplementMailService,
     allowlist_from_environment,
+    fake_mail_payload,
     gmail_adapter_from_environment,
+    mask_email,
     people_email_map,
 )
 from .migrations import upgrade
@@ -90,7 +93,7 @@ def _mail_service() -> SupplementMailService:
             allowlist_from_environment(),
             adapter_factory=gmail_adapter_from_environment,
         )
-    return SupplementMailService(_UnavailableMailAdapter(), allowlist_from_environment())
+    return SupplementMailService(FakeMailAdapter(), allowlist_from_environment())
 
 
 def _mail_candidates(event: dict[str, object]) -> list[RecipientCandidate]:
@@ -915,7 +918,21 @@ def read_ops_summary(request: Request) -> dict[str, object]:
 @app.get("/ops/schedule")
 def read_ops_schedule(request: Request) -> dict[str, object]:
     _require_ops(request)
-    return {"timezone": "Asia/Seoul", "schedules": schedule_definitions()}
+    return {
+        "timezone": "Asia/Seoul",
+        "schedules": schedule_definitions(),
+        "execution_endpoint": "/ops/schedule/{name}/run",
+        "manual_run_available": True,
+    }
+
+
+@app.post("/ops/schedule/{schedule_name}/run", status_code=201)
+def run_ops_schedule(schedule_name: str, request: Request) -> dict[str, object]:
+    """Execute one configured schedule immediately, using the normal run path."""
+    _require_ops(request)
+    if schedule_name not in {str(item["name"]) for item in schedule_definitions()}:
+        raise HTTPException(status_code=404, detail="unknown operations schedule")
+    return create_ops_run(OpsRunRequest(trigger="scheduled"), request)
 
 
 @app.get("/ops/runs")
@@ -938,6 +955,14 @@ def create_ops_run(payload: OpsRunRequest, request: Request) -> dict[str, object
             last_synced_at=_sync_health.last_synced_at,
         )
         briefing = build_briefing(data)
+        admin_email = os.getenv("ADMIN_EMAIL", "").strip()
+        delivery = _mail_service().send(
+            session=session,
+            subject="OMG 운영 브리핑",
+            body=briefing,
+            candidates=[RecipientCandidate("admin", admin_email)],
+        )
+        mail_payload = fake_mail_payload(delivery.provider_message_id)
         previous = session.scalar(
             select(OpsRun)
             .where(OpsRun.trigger_type == payload.trigger)
@@ -955,6 +980,7 @@ def create_ops_run(payload: OpsRunRequest, request: Request) -> dict[str, object
         alert = (
             payload.status == "failure"
             or recovered
+            or delivery.outcome != "sent"
             or data["caught_error_count_24h"] > 0
             or data["gemini_failure_rate"] > 0.5
         )
@@ -972,6 +998,12 @@ def create_ops_run(payload: OpsRunRequest, request: Request) -> dict[str, object
                 "summary": data,
                 "mail_adapter": os.getenv("MAIL_ADAPTER", "fake"),
                 "source_writes": 0,
+                "mail": {
+                    "outcome": delivery.outcome.value,
+                    "recipient": mask_email(delivery.recipient),
+                    "delivery_id": delivery.delivery_id,
+                    "payload_recorded": mail_payload is not None,
+                },
             },
             alert=alert,
         )
