@@ -66,9 +66,7 @@ class StructuredChange(BaseModel):
         confidence = dict(obj.get("confidence", {}))
         for name in ("amount_manwon", "td_fee"):
             value = fields.get(name)
-            if value is not None and (
-                isinstance(value, bool) or not isinstance(value, int)
-            ):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
                 fields[name], confidence[name] = "확인 필요", 0.0
         vehicle = fields.get("vehicle")
         if isinstance(vehicle, str) and re.search(
@@ -319,7 +317,8 @@ class GeminiAdapter:
     def _generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         last: GeminiRequestError | None = None
         primary_status: int | None = None
-        deadline = time.monotonic() + 40.0
+        # D-18 contract: one input attempt may run for at most 45 seconds.
+        deadline = time.monotonic() + 45.0
         configured_timeout = max(1.0, float(os.getenv("GEMINI_TIMEOUT_SECONDS", "15")))
 
         def call(model: str) -> dict[str, Any]:
@@ -347,9 +346,7 @@ class GeminiAdapter:
             try:
                 result = call(self.fallback_model)
                 if primary_status is not None:
-                    self.fallback_reason = (
-                        f"Gemini {primary_status} 재시도 후 fallback 모델로 전환"
-                    )
+                    self.fallback_reason = f"Gemini {primary_status} 재시도 후 fallback 모델로 전환"
                 return result
             except (GeminiRequestError, TimeoutError) as exc:
                 if isinstance(exc, TimeoutError):
@@ -424,11 +421,7 @@ role은 역할, equipment/rental은 장비·렌탈, vehicle은 차량 종류·�
             },
             "required": ["transcript", "change"],
         }
-        value = decode_llm_json(
-            _gemini_text(
-                self._generate(self._payload(parts, schema=schema))
-            )
-        )
+        value = decode_llm_json(_gemini_text(self._generate(self._payload(parts, schema=schema))))
         transcript = value.get("transcript")
         change = value.get("change")
         if not isinstance(transcript, str) or not isinstance(change, dict):
@@ -477,8 +470,23 @@ def _requested_date(text: str) -> str | None:
 
 
 _GENERIC_TERMS = {
-    "추가", "삭제", "교체", "변경", "스케줄", "스케줄에서", "작성해주고", "작성하고",
-    "에서", "으로", "에게", "일정", "공연", "인원", "담당", "지정", "준비",
+    "추가",
+    "삭제",
+    "교체",
+    "변경",
+    "스케줄",
+    "스케줄에서",
+    "작성해주고",
+    "작성하고",
+    "에서",
+    "으로",
+    "에게",
+    "일정",
+    "공연",
+    "인원",
+    "담당",
+    "지정",
+    "준비",
 }
 
 
@@ -498,9 +506,7 @@ def candidate_events(
     date_text = date_text or _requested_date(text)
     terms = _title_terms(text)
     title_matches = {
-        term
-        for term in terms
-        if any(term in str(event.get("summary", "")) for event in events)
+        term for term in terms if any(term in str(event.get("summary", "")) for event in events)
     }
     scored: list[tuple[int, dict[str, Any]]] = []
     for event in events:
@@ -610,8 +616,11 @@ def _camera_total(description: str) -> int:
     """Sum each explicit camera component, including included/duplicate notation."""
     total = 0
     patterns = (
-        r"\bEFP\s*(\d+)", r"짐벌\s*(\d+)(?!\s*포함)",
-        r"셀프캠\s*(\d+)", r"\bcam\s*(\d+)", r"보조\s*(\d+)",
+        r"\bEFP\s*(\d+)",
+        r"짐벌\s*(\d+)(?!\s*포함)",
+        r"셀프캠\s*(\d+)",
+        r"\bcam\s*(\d+)",
+        r"보조\s*(\d+)",
     )
     for pattern in patterns:
         total += sum(int(value) for value in re.findall(pattern, description, re.IGNORECASE))
@@ -756,7 +765,8 @@ class InputAssistant:
                 ):
                     candidates = CandidateResult(
                         [
-                            event for event in candidates.candidates
+                            event
+                            for event in candidates.candidates
                             if str(event.get("id")) == str(target)
                         ],
                         False,
@@ -810,9 +820,13 @@ class InputAssistant:
                 after = dict(before)
         amount_person = change.fields.get("person")
         person_missing = False
-        if change.change_type == "person_amount_change" and amount_person and not re.search(
-            rf"(?:^|[.\-,])(?:\(TD\))?{re.escape(str(amount_person))}\([^)]*\)",
-            str(before.get("location", "")),
+        if (
+            change.change_type == "person_amount_change"
+            and amount_person
+            and not re.search(
+                rf"(?:^|[.\-,])(?:\(TD\))?{re.escape(str(amount_person))}\([^)]*\)",
+                str(before.get("location", "")),
+            )
         ):
             person_missing = True
             after = dict(before)
@@ -829,8 +843,10 @@ class InputAssistant:
         no_change = after == before and not person_missing and not camera_mismatch
         requires_confirmation = person_missing or camera_mismatch or bool(change.needs_confirmation)
         status = (
-            "no_change" if no_change
-            else "needs_confirmation" if person_missing or camera_mismatch
+            "no_change"
+            if no_change
+            else "needs_confirmation"
+            if person_missing or camera_mismatch
             else "preview"
         )
         result = {
@@ -846,8 +862,10 @@ class InputAssistant:
             "after": after,
             "calendar_writeback": False,
             "approval_status": (
-                "no_change" if no_change
-                else "needs_confirmation" if requires_confirmation
+                "no_change"
+                if no_change
+                else "needs_confirmation"
+                if requires_confirmation
                 else "pending"
             ),
             "approval_enabled": (
