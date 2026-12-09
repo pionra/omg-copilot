@@ -78,6 +78,8 @@ class SyncResult:
 class CalendarReadSource(Protocol):
     def fetch_events(self, calendar_id: str) -> list[dict[str, Any]]: ...
 
+    def get_event(self, calendar_id: str, event_id: str) -> dict[str, Any]: ...
+
 
 class CalendarWriteProvider(Protocol):
     def insert_event(self, calendar_id: str, event: dict[str, Any]) -> dict[str, Any]: ...
@@ -228,6 +230,13 @@ class GoogleCalendarSource:
             raise ValueError("Google Calendar returned invalid write response")
         return response
 
+    def get_event(self, calendar_id: str, event_id: str) -> dict[str, Any]:
+        self._resolve_calendar(calendar_id)
+        response = self.service.events().get(calendarId=calendar_id, eventId=event_id).execute()
+        if not isinstance(response, dict):
+            raise ValueError("Google Calendar returned invalid event data")
+        return response
+
 
 class FakeCalendarSource:
     """Offline provider seam that exercises the same insert contract as Google."""
@@ -256,6 +265,14 @@ class FakeCalendarSource:
         }
         self.events.append(response)
         return copy.deepcopy(response)
+
+    def get_event(self, calendar_id: str, event_id: str) -> dict[str, Any]:
+        if calendar_id != CALENDAR_ID:
+            raise ValueError("only the exact test calendar is allowed")
+        for event in self.events:
+            if event.get("id") == event_id:
+                return copy.deepcopy(event)
+        raise KeyError(event_id)
 
 
 class SyncStore(Protocol):
@@ -300,6 +317,14 @@ class FixtureCalendarSource:
         if calendar_id != CALENDAR_ID:
             raise ValueError("fixture source accepts only the exact test calendar")
         return copy.deepcopy(self._events)
+
+    def get_event(self, calendar_id: str, event_id: str) -> dict[str, Any]:
+        if calendar_id != CALENDAR_ID:
+            raise ValueError("fixture source accepts only the exact test calendar")
+        for event in self._events:
+            if event.get("id") == event_id:
+                return copy.deepcopy(event)
+        raise KeyError(event_id)
 
 
 class MemorySyncStore:
@@ -393,7 +418,12 @@ class SyncService:
         self.mode = mode
         self.mask_contacts = settings().mask_contacts if mask_contacts is None else mask_contacts
 
-    def sync(self, calendar_id: str = CALENDAR_ID) -> SyncResult:
+    def sync(
+        self,
+        calendar_id: str = CALENDAR_ID,
+        *,
+        required_event_ids: set[str] | None = None,
+    ) -> SyncResult:
         if calendar_id != CALENDAR_ID and calendar_id != "fixture-calendar":
             raise ValueError("only the exact test calendar is allowed")
         configured = settings()
@@ -415,7 +445,19 @@ class SyncService:
         if self.mode == "live" and isinstance(self.source, GoogleCalendarSource):
             if previous and self.source.sync_token is None:
                 self.source.sync_token = previous.next_sync_token
-        events = filter_events(self.source.fetch_events(calendar_id), event_range)
+        fetched = self.source.fetch_events(calendar_id)
+        fetched_ids = {str(event.get("id")) for event in fetched}
+        # A just-created event can be absent from an incremental/list response
+        # while Calendar's index catches up. Read back app-owned events by ID so
+        # the persisted snapshot and pipeline are based on provider data.
+        for event_id in required_event_ids or set():
+            if event_id in fetched_ids:
+                continue
+            try:
+                fetched.append(self.source.get_event(calendar_id, event_id))
+            except Exception:
+                continue
+        events = filter_events(fetched, event_range)
         if self.mask_contacts:
             events = [mask_value(event) for event in events]
         event_ids = validate_events(events)

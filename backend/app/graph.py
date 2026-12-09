@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, TypedDict, cast
 
 from langgraph.graph import END, START, StateGraph
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .contracts import ParseOutput
@@ -17,7 +18,7 @@ from .mail import (
     people_email_map,
     supplement_body,
 )
-from .models import AgentRun
+from .models import AgentRun, CalendarEvent
 from .parser import CalendarParser
 from .review import review_event
 from .settlement import calculate_settlement
@@ -66,11 +67,14 @@ def _log(
     if session is None:
         return
     now = datetime.now(UTC)
+    calendar_event = session.scalar(
+        select(CalendarEvent).where(CalendarEvent.google_event_id == _event_id(state))
+    )
     session.add(
         AgentRun(
             agent_name=name,
             trigger_type=state.get("trigger_type", "calendar_sync"),
-            calendar_event_id=_event_id(state),
+            calendar_event_id=calendar_event.id if calendar_event is not None else _event_id(state),
             event_version_id=event_version_id,
             status="success",
             started_at=now,

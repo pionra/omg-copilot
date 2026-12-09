@@ -60,7 +60,11 @@ def test_try_calendar_requires_admin_and_reports_pipeline(monkeypatch: pytest.Mo
     assert created.status_code == 200
     event_id = created.json()["event_id"]
     status = TestClient(app).get(f"/try/calendar/{event_id}/status")
-    assert status.json()["stages"] == ["동기화 대기 중", "들어옴", "분류", "검수", "메일"]
+    body = status.json()
+    assert body["stages"] == ["동기화 대기 중", "들어옴", "분류", "검수", "메일"]
+    assert body["status"] == "메일"
+    assert all(body["stage_timestamps"][stage] for stage in body["stages"][1:])
+    assert body["mail_unnecessary_reason"]
 
 
 def test_try_calendar_uses_provider_response_and_exclusive_all_day_end(monkeypatch: pytest.MonkeyPatch) -> None:

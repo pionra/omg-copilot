@@ -832,6 +832,9 @@ def try_add_to_calendar(payload: TryInsertRequest) -> dict[str, object]:
         inserted = CalendarWriteService(source).insert(CALENDAR_ID, raw)
         if not inserted or not inserted.get("id"):
             raise RuntimeError("calendar provider returned no event id")
+        # Use the provider's read-back as the canonical event for persistence
+        # and pipeline processing, not the request body or a local placeholder.
+        inserted = source.get_event(CALENDAR_ID, str(inserted["id"]))
     except Exception as exc:
         return {"status": "failed", "calendar_write": False, "source": "/try", "failure_reason": str(exc)[:200]}
     inserted = cast(dict[str, Any], inserted)
@@ -860,7 +863,11 @@ def try_calendar_status(event_id: str) -> dict[str, object]:
             timestamps[stage] = finished.isoformat() if finished is not None else None
         current = "메일" if "supplement_request" in by_name else ("검수" if "review_supplement" in by_name else ("분류" if "collector_parser" in by_name else "들어옴"))
         missing = by_name.get("review_supplement")
-        mail_reason = "누락 없음" if missing and (missing.output_summary or {}).get("missing_count") == 0 else None
+        mail_reason = (
+            "누락 없음"
+            if missing and (missing.output_summary or {}).get("missing_count") == 0
+            else ("메일 어댑터가 설정되지 않음" if missing else None)
+        )
         inserted_at = cast(datetime | None, event.google_created_at or event.created_at)
         if inserted_at is None:
             raise HTTPException(status_code=500, detail="try event has no insertion timestamp")
@@ -881,8 +888,16 @@ def sync_calendar(request: SyncRequest) -> dict[str, object]:
     """Run either the explicit fixture seam or the read-only OAuth source."""
     source = _fixture_source() if request.mode == "fixture" else GoogleCalendarSource()
     service = SyncService(source, _sync_store, mode=request.mode)
+    with SessionLocal() as session:
+        try_event_ids = set(
+            session.scalars(
+                select(CalendarEvent.google_event_id).where(
+                    CalendarEvent.raw_extended_properties["private"]["omg_source"].as_string() == "/try"
+                )
+            ).all()
+        )
     try:
-        result = service.sync(CALENDAR_ID)
+        result = service.sync(CALENDAR_ID, required_event_ids=try_event_ids if request.mode == "live" else None)
     except ConnectionRequiredError as exc:
         _sync_health.failure(exc)
         detail = (

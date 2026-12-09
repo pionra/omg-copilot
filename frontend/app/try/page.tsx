@@ -33,7 +33,11 @@ export default function TryPage() {
     const response = await fetch(apiUrl("/try/calendar"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, admin_password: password }) });
     const payload = await response.json();
     if (!response.ok) { setError(payload.detail ?? "테스트 캘린더 추가가 거절되었습니다."); return; }
-    setTryStatus(null); setStatusError(""); setEventId(payload.event_id ?? null);
+    if (payload.calendar_write !== true || typeof payload.event_id !== "string" || !payload.event_id) {
+      setError(payload.failure_reason ?? "테스트 캘린더에 추가하지 못했습니다.");
+      return;
+    }
+    setTryStatus(null); setStatusError(""); setEventId(payload.event_id);
     setMessage(`${payload.status} · event_id ${payload.event_id}`);
   };
   useEffect(() => {

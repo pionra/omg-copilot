@@ -79,6 +79,23 @@ test("try calendar status polling shows a recoverable error", async ({ page }) =
   await expect(page.locator("p.notice.error")).toContainText("status service unavailable");
 });
 
+test("try calendar provider failure is an alert and does not poll", async ({ page }) => {
+  let statusCalls = 0;
+  await page.route("**/api/try/calendar", async route => {
+    await route.fulfill({ json: { status: "failed", calendar_write: false, failure_reason: "provider unavailable" } });
+  });
+  await page.route("**/api/try/calendar/**/status", async route => {
+    statusCalls += 1;
+    await route.fulfill({ json: { status: "들어옴" } });
+  });
+  await page.goto("/try");
+  await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
+  await expect(page.locator("p[role=alert]")).toContainText("provider unavailable");
+  await page.waitForTimeout(100);
+  expect(statusCalls).toBe(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
 test("board shows new events tab and sync marker", async ({ page }) => {
   await page.route("**/api/board/events**", route => route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } }));
   await page.route("**/api/board/new", route => route.fulfill({ json: { events: [{ event_id: "new-1", title: "새 일정", received_at: "2026-12-09T10:00:00Z", source: "캘린더 직접 입력", stage: "분류" }], last_synced_at: "2026-12-09T10:00:00Z" } }));
