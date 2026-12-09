@@ -29,12 +29,14 @@ class Settings:
     event_range: EventRange
     admin_email: str
     people_email_overrides: str
-    classify_since: datetime
+    classify_since: datetime | None
 
 
-def classify_since() -> datetime:
-    """Return the UTC cutoff for automatic classify/review processing."""
-    value = os.getenv("OMG_CLASSIFY_SINCE", "").strip() or "1970-01-01T00:00:00+00:00"
+def classify_since() -> datetime | None:
+    """Return the cutoff, or None to fail closed when it is not configured."""
+    value = os.getenv("OMG_CLASSIFY_SINCE", "").strip()
+    if not value:
+        return None
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as exc:

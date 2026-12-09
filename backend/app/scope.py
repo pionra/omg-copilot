@@ -24,6 +24,8 @@ def _timestamp(event: dict[str, Any], key: str) -> datetime | None:
 def event_is_auto_classifiable(event: dict[str, Any]) -> bool:
     """Use Calendar created/updated timestamps, never the event start date."""
     cutoff = classify_since()
+    if cutoff is None:
+        return False
     return any(
         timestamp is not None and timestamp >= cutoff
         for timestamp in (_timestamp(event, "created"), _timestamp(event, "updated"))

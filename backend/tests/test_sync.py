@@ -103,7 +103,10 @@ def test_fixture_demo_populates_snapshot_during_startup(
     assert response.json()["total_count"] == 205
 
 
-def test_board_read_api_projects_fixture_and_filters_by_category() -> None:
+def test_board_read_api_projects_fixture_and_filters_by_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("OMG_CLASSIFY_SINCE", "2026-01-01T00:00:00+00:00")
     client = TestClient(app)
     client.post("/sync", json={"mode": "fixture"})
     response = client.get("/board/events", params={"category": "음향"})
@@ -123,7 +126,8 @@ def test_board_read_api_rejects_unknown_filter() -> None:
     assert response.status_code == 422
 
 
-def test_board_read_api_filters_by_status() -> None:
+def test_board_read_api_filters_by_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OMG_CLASSIFY_SINCE", "2026-01-01T00:00:00+00:00")
     client = TestClient(app)
     client.post("/sync", json={"mode": "fixture"})
     all_events = client.get("/board/events").json()["events"]

@@ -7,7 +7,7 @@ export default defineConfig({
   testDir: "./tests",
   webServer: [
     {
-      command: `cd .. && ADMIN_PASSWORD=${process.env.ADMIN_PASSWORD || "ops-secret"} SYNC_POLL_MODE=fixture SYNC_POLL_ENABLED=false uv run --project backend uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8100`,
+      command: `cd .. && ADMIN_PASSWORD=${process.env.ADMIN_PASSWORD || "ops-secret"} OMG_CLASSIFY_SINCE=${process.env.OMG_CLASSIFY_SINCE || "2026-12-09T00:00:00+09:00"} SYNC_POLL_MODE=fixture SYNC_POLL_ENABLED=false uv run --project backend uvicorn --app-dir backend app.main:app --host 127.0.0.1 --port 8100`,
       url: `${backendUrl}/health`,
       reuseExistingServer: true,
     },

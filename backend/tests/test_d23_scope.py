@@ -43,3 +43,13 @@ def test_invalid_cutoff_has_explicit_configuration_error(monkeypatch: pytest.Mon
         ValueError, match="OMG_CLASSIFY_SINCE must be a timezone-aware ISO datetime"
     ):
         classify_since()
+
+
+def test_missing_cutoff_fails_closed_and_keeps_events_out_of_automatic_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("OMG_CLASSIFY_SINCE", raising=False)
+    assert classify_since() is None
+    assert not event_is_auto_classifiable(
+        {"id": "unscoped", "created": "2099-01-01T00:00:00+00:00"}
+    )

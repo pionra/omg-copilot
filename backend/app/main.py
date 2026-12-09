@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from .agents.settlement_review import SettlementReviewAgent
+from .config import classify_since
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
@@ -982,6 +983,7 @@ def read_new_events() -> dict[str, object]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
     events = []
+    classify_configured = classify_since() is not None
     for raw in snapshot.events:
         if not event_is_auto_classifiable(raw):
             continue
@@ -1006,6 +1008,8 @@ def read_new_events() -> dict[str, object]:
         )
     events.sort(key=lambda item: str(item["received_at"]), reverse=True)
     for event_id, record in _try_records.items():
+        if not classify_configured:
+            continue
         raw = cast(dict[str, Any], record["event"])
         if not any(item["event_id"] == event_id for item in events):
             events.append(
@@ -1022,9 +1026,15 @@ def read_new_events() -> dict[str, object]:
         "events": events,
         "last_synced_at": snapshot.synced_at,
         "provider_token": bool(snapshot.next_sync_token),
-        "limitation": None
-        if snapshot.next_sync_token
-        else "provider token 없음; 범위 재동기화 사용",
+        "limitation": (
+            "OMG_CLASSIFY_SINCE 미설정; 자동 분류 보류"
+            if not classify_configured
+            else (
+                None
+                if snapshot.next_sync_token
+                else "provider token 없음; 범위 재동기화 사용"
+            )
+        ),
     }
 
 
