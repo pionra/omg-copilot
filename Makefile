@@ -18,7 +18,7 @@ frontend-typecheck:
 	cd frontend && npm run typecheck
 
 frontend-e2e:
-	cd frontend && npx playwright install chromium >/dev/null 2>&1 && npm run test:e2e
+	cd frontend && E2E_PORT_BASE=$$((40000 + ($$$$ % 1000) * 2)) npx playwright install chromium >/dev/null 2>&1 && E2E_PORT_BASE=$$((40000 + ($$$$ % 1000) * 2)) npm run test:e2e
 
 tests:
 	uv run --project backend --extra test pytest tests -q
