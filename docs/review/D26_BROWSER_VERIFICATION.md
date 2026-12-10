@@ -15,6 +15,8 @@ backend focused: 4 passed              PASS (event detail/board contract)
 Playwright full suite: 20 passed       PASS (E2E_PORT_BASE allocated by make check)
 Playwright regression: 1 passed        PASS (checks + structured evidence, console errors 0)
 Playwright live /try: POST 200       PASS (Next `/api` rewrite, preview cards rendered, console errors 0)
+Playwright focused /try: 7 passed    PASS (SPEC field cards, readable evidence, per-field source)
+Live browser /try field cards: PASS (rules evidence strings, internal keys hidden, JSON toggle, console errors 0)
 ```
 
 ## 화면별 확인
@@ -36,3 +38,4 @@ Playwright live /try: POST 200       PASS (Next `/api` rewrite, preview cards re
 - `board-checks-after-fix.png`: 보드 확인 필요 사유·원문 근거 회귀 검수
 - `normalized-detail-after-fix.png`: 정형화 후 객체형 근거 렌더링 회귀 검수
 - `try-live-after-cors-fix.png`: 실제 서버·브라우저 `/try` 예시 ② POST 200 및 결과 카드
+- `try-live-after-field-card-fix.png`: 실제 서버·브라우저 결과 카드의 사람이 읽는 근거·출처 및 내부 키 비노출

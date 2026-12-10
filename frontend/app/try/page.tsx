@@ -10,6 +10,32 @@ const apiUrl = (path: string) => `/api${path}`;
 type Preview = { normalized?: Record<string, unknown>; review?: Record<string, unknown>; missing?: unknown[]; evidence?: Record<string, unknown>; confidence?: Record<string, unknown>; source?: string; calendar_write?: boolean; raw?: Record<string, unknown>; checks?: unknown[] };
 type TryStatus = { event_id: string; inserted_at?: string; stages?: string[]; status?: string; source?: string; htmlLink?: string; mail_unnecessary_reason?: string | null };
 
+const SPEC_FIELD_LABELS: Record<string, string> = {
+  venue: "장소", setup_dates: "세팅일", setup_people: "세팅 인원",
+  rehearsal_dates: "리허설일", rehearsal_people: "리허설 인원", show_dates: "공연일",
+  show_day_people: "공연일별 내부 인원", camera_items: "카메라 장비",
+  camera_operators: "카메라맨 수", gimbal_operators: "짐벌 운용 인원", assistants: "보조 인력",
+  dolly: "달리", lenses: "렌즈", models: "장비 모델", vehicles: "차량", rental: "렌탈",
+  own_gear: "자사 장비", recording: "녹화(올빠라)", quote_manwon: "견적(만원)",
+  vat_manwon: "부가세(만원)", travel: "출국·귀국",
+};
+
+function displayValue(value: unknown) {
+  return typeof value === "object" && value !== null ? JSON.stringify(value) : String(value ?? "(없음)");
+}
+
+function evidenceDetails(value: unknown, fallbackSource: string) {
+  if (typeof value === "object" && value !== null) {
+    const item = value as { evidence?: unknown; confidence?: unknown; source?: unknown };
+    return {
+      evidence: String(item.evidence ?? "근거 없음"),
+      confidence: item.confidence == null ? "확인 필요" : String(item.confidence),
+      source: String(item.source ?? fallbackSource),
+    };
+  }
+  return { evidence: String(value ?? "근거 없음"), confidence: "확인 필요", source: fallbackSource };
+}
+
 const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-23", end_date: "2026-12-23", location: "추(TD)-희관(60)", description: "24일 공연" };
 const completeExample = { title: "자우림콘서트-추(모티브)", date: "2026-12-18", end_date: "2026-12-20", location: "쌍(TD)-은석(90).상진(90).박성준(90).종인(90)", description: "EFP 3 (1700+4414)\ncam3+TD\n\n올림픽홀\n17일 세팅 리허설 -쌍,이서,규\n18-20일 공연\n\n1000" };
 
@@ -78,6 +104,6 @@ export default function TryPage() {
       {tryStatus && <section className="detail-card" aria-label="현재 처리 단계"><p data-testid="try-status-bottom">현재 단계: {tryStatus.status ?? "확인 중"}</p>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{tryStatus.htmlLink && <p><a href={tryStatus.htmlLink}>Calendar 이벤트 열기</a></p>}{tryStatus.mail_unnecessary_reason && <p>메일 불필요: {tryStatus.mail_unnecessary_reason}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
       {!tryStatus && statusError && <p className="notice error" role="alert">처리 상태를 불러오지 못했습니다: {statusError}</p>}
     </section>
-    {preview && <section className="detail-card" aria-label="정형화 미리보기"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(preview, null, 2)}</pre> : <><p>분류 출처: {preview.source ?? "rules"}</p><div className="normalized-grid">{Object.entries(preview.normalized ?? {}).filter(([key]) => !["evidence", "confidence", "missing", "checks", "review"].includes(key)).map(([key, value]) => <div className="field-card" key={key}><strong>{key}</strong><span>{typeof value === "object" ? JSON.stringify(value) : String(value ?? "(없음)")}</span><small>근거: {String(preview.evidence?.[key] ?? "근거 없음")}</small><em>신뢰도: {String(preview.confidence?.[key] ?? "확인 필요")}</em></div>)}</div><h3>누락 목록</h3>{preview.missing?.length ? <ul>{preview.missing.map((item, index) => <li key={index}>{typeof item === "object" ? JSON.stringify(item) : String(item)}</li>)}</ul> : <p>누락 없음</p>}</>}</section>}
+    {preview && <section className="detail-card" aria-label="정형화 미리보기"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(preview, null, 2)}</pre> : <><p>분류 출처: {preview.source ?? "rules"}</p><div className="normalized-grid">{Object.entries(preview.normalized ?? {}).filter(([key]) => key in SPEC_FIELD_LABELS).map(([key, value]) => { const details = evidenceDetails(preview.evidence?.[key], preview.source ?? "rules"); const confidence = preview.confidence?.[key] ?? details.confidence; return <div className="field-card" key={key}><strong>{SPEC_FIELD_LABELS[key]}</strong><span>{displayValue(value)}</span><small>근거: {details.evidence}</small><em>신뢰도: {String(confidence)}</em><small>출처: {details.source}</small></div>; })}</div><h3>누락 목록</h3>{preview.missing?.length ? <ul>{preview.missing.map((item, index) => <li key={index}>{typeof item === "object" ? JSON.stringify(item) : String(item)}</li>)}</ul> : <p>누락 없음</p>}</>}</section>}
   </main>;
 }

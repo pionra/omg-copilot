@@ -46,6 +46,41 @@ test("try missing example displays four missing fields and location evidence", a
   await expect(result).not.toContainText("24일 공연");
 });
 
+test("try preview shows only SPEC fields with readable evidence and per-field source", async ({ page }) => {
+  await page.route("**/api/try/preview", async route => {
+    await route.fulfill({ json: {
+      source: "rules",
+      normalized: {
+        venue: "올림픽홀",
+        setup_dates: ["2026-12-17"],
+        category: "중계",
+        status: "초안",
+        prompt_version: "internal",
+      },
+      evidence: {
+        venue: { value: "올림픽홀", evidence: "올림픽홀", confidence: 0.98, source: "rules" },
+        setup_dates: { value: ["2026-12-17"], evidence: "17일 세팅 리허설", confidence: 0.91, source: "rules" },
+      },
+      confidence: { venue: 0.98, setup_dates: 0.91 },
+      missing: [],
+    } });
+  });
+  await page.goto("/try");
+  await page.getByRole("button", { name: "완전한 자우림콘서트 원문" }).click();
+  await page.getByRole("button", { name: "정형화 미리보기" }).click();
+  const result = page.getByRole("region", { name: "정형화 미리보기" });
+  await expect(result.locator(".field-card")).toHaveCount(2);
+  await expect(result).toContainText("올림픽홀");
+  await expect(result).toContainText("17일 세팅 리허설");
+  await expect(result).toContainText("출처: rules");
+  await expect(result).not.toContainText("[object Object]");
+  await expect(result).not.toContainText("prompt_version");
+  await expect(result).not.toContainText("category");
+  await expect(result.getByText("JSON 보기")).toBeVisible();
+  await result.getByRole("button", { name: "JSON 보기" }).click();
+  await expect(result).toContainText("prompt_version");
+});
+
 test("try calendar add polls status and renders the pipeline", async ({ page }) => {
   let statusCalls = 0;
   await page.route("**/api/try/calendar", async route => {
