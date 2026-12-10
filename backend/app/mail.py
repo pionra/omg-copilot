@@ -59,13 +59,29 @@ def supplement_body(
     *, event_title: str, start_date: str, missing: Sequence[dict[str, Any]],
     token: str
 ) -> str:
+    stage_labels = {
+        "intake": "1단계(작성자·PM)",
+        "td_assignment": "2단계(TD 배정)",
+        "operations": "3단계(TD)",
+        "technical": "4단계(장비 담당)",
+        "change_management": "5단계(TD)",
+        "1": "1단계(작성자·PM)",
+        "3": "3단계(TD)",
+    }
     grouped: dict[str, list[str]] = {}
     for item in missing:
         grouped.setdefault(str(item.get("stage", "")), []).append(str(item.get("item", "")))
     lines = [f"일정: {event_title}", f"시작일(Asia/Seoul): {start_date}", "", "단계별 누락 항목:"]
     for stage, items in grouped.items():
-        lines.append(f"- {stage}: {', '.join(dict.fromkeys(items))}")
-    lines.extend(["", f"보완 입력 링크: {supplement_link(token)}"])
+        lines.append(f"- {stage_labels.get(stage, stage)}: {', '.join(dict.fromkeys(items))}")
+    lines.extend([
+        "",
+        "입력 예시: 장소: 올림픽홀 / 공연일: 12/25 / 카메라: 4대 / 견적: 확인 필요",
+        "장소·날짜는 담당자 확인 후 즉시 반영하고, "
+        "카메라·견적은 관리자 확인 필요 큐에서 검토합니다.",
+        "",
+        f"보완 입력 링크: {supplement_link(token)}",
+    ])
     return "\n".join(lines)
 
 

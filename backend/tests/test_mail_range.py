@@ -41,6 +41,10 @@ def test_mail_body_contains_korean_date_stages_and_encoded_token_link(monkeypatc
     assert "2026-10-01" in body
     assert "장소" in body
     assert "token%2Fid" in body
+    assert "1단계(작성자·PM)" in body
+    assert "입력 예시" in body
+    assert "즉시 반영" in body
+    assert "관리자 확인 필요" in body
     assert supplement_link("token/id").startswith("https://example.test/")
 
 

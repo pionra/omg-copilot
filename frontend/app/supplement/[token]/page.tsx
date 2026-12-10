@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
-type Supplement = { status: string; stage: string; event: { title: string; date: unknown }; raw_text: string | null; parsed: Record<string, unknown> | null; approval: { approved: boolean } | null };
+type SupplementItem = { field: string; item: string; value: string; before: string; after: string; policy: string; immediate: boolean; requires_confirmation: boolean; reason: string };
+type Supplement = { status: string; stage: string; event: { title: string; date: unknown }; raw_text: string | null; parsed: Record<string, unknown> | null; approval: { approved: boolean } | null; items?: SupplementItem[]; approval_allowed?: boolean };
 
 export default function SupplementPage({ params }: { params: { token: string } }) {
   const token = params.token;
@@ -31,7 +32,7 @@ export default function SupplementPage({ params }: { params: { token: string } }
       const response = await fetch(`${API_BASE}/supplement/${encodeURIComponent(token)}/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw_text: text }) });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail ?? "미리보기를 만들 수 없습니다.");
-      setData(current => current ? { ...current, status: "responded", raw_text: payload.raw_text, parsed: payload.parsed } : current);
+      setData(current => current ? { ...current, status: "responded", raw_text: payload.raw_text, parsed: payload.parsed, items: payload.items ?? [], approval_allowed: payload.approval_allowed !== false } : current);
       setMessage("미리보기가 준비되었습니다. 내용을 확인한 뒤 승인해 주세요.");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "미리보기를 만들 수 없습니다."); }
     finally { setBusy(false); }
@@ -43,7 +44,7 @@ export default function SupplementPage({ params }: { params: { token: string } }
       const response = await fetch(`${API_BASE}/supplement/${encodeURIComponent(token)}/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ raw_text: text }) });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.detail ?? "승인할 수 없습니다.");
-      setData(current => current ? { ...current, status: payload.status ?? "pending_approval", approval: payload.approval, parsed: payload.parsed, raw_text: payload.raw_text } : current);
+      setData(current => current ? { ...current, status: payload.status ?? "pending_approval", approval: payload.approval, parsed: payload.parsed, raw_text: payload.raw_text, items: payload.items ?? current.items, approval_allowed: payload.approval_allowed ?? current.approval_allowed } : current);
       setMessage(typeof payload.message === "string" && payload.message ? payload.message : "관리자 확인 후 캘린더에 반영됩니다");
       setReasons(Array.isArray(payload.approval_reasons) ? payload.approval_reasons : []);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "승인할 수 없습니다."); }
@@ -60,7 +61,7 @@ export default function SupplementPage({ params }: { params: { token: string } }
     <div className="supplement-status"><span className={`badge ${approved ? "status-확정" : "status-예정"}`}>{approved ? "승인 완료" : data.status === "responded" ? "미리보기" : data.status === "pending_approval" ? "관리자 확인 필요" : "입력 대기"}</span><span>원문은 승인 결과와 함께 보존됩니다.</span></div>
     {error && <div className="notice error" role="alert">{error}</div>}
     {message && <div className="notice success" role="status">{message}{reasons.length > 0 && <small>관리자 확인 이유: {reasons.join(" · ")}</small>}</div>}
-    <section className="detail-card"><label htmlFor="supplement-text">보완 내용</label><textarea id="supplement-text" value={text} onChange={event => setText(event.target.value)} disabled={approved || busy} placeholder="예: 장소: 서울 상암\nTD: 추\n카메라: 3대" /><div className="supplement-actions"><button className="primary-button" onClick={() => void preview()} disabled={approved || busy || !text.trim()}>파싱 미리보기</button><button className="approve-button" onClick={() => void approve()} disabled={approved || busy || data.status !== "responded"}>승인</button></div></section>
-    {data.parsed && <section className="detail-card" aria-label="파싱 미리보기"><h2>파싱 미리보기</h2><pre>{JSON.stringify(data.parsed, null, 2)}</pre>{!approved && <p className="hint">미리보기는 승인 전 상태이며, 승인 버튼을 눌러야 앱 DB에 승인 결과가 확정됩니다.</p>}</section>}
+    <section className="detail-card"><label htmlFor="supplement-text">보완 내용</label><textarea id="supplement-text" value={text} onChange={event => setText(event.target.value)} disabled={approved || busy} placeholder="장소:\n세팅일:\n공연일:\n카메라:\n견적:\n기타 메모:" /><div className="supplement-actions"><button className="primary-button" onClick={() => void preview()} disabled={approved || busy || !text.trim()}>파싱 미리보기</button><button className="approve-button" onClick={() => void approve()} disabled={approved || busy || data.status !== "responded" || data.approval_allowed !== true}>승인</button></div>{data.status === "responded" && data.approval_allowed !== true && <p className="hint">인식된 보완 항목이 없어 승인할 수 없습니다. 장소·날짜·카메라·견적을 입력해 주세요.</p>}</section>
+    {data.parsed && <section className="detail-card" aria-label="파싱 미리보기"><h2>파싱 미리보기</h2>{data.items?.length ? data.items.map(item => <article className="detail-card" key={item.field}><strong>{item.item}: {item.value}</strong><p>변경 전: {item.before || "(없음)"}</p><p>변경 후: {item.after}</p><p>{item.immediate ? "즉시 반영 후보" : "관리자 확인 필요"} · {item.reason}</p></article>) : <p>인식된 항목이 없습니다.</p>}<details><summary>원시 JSON 보기</summary><pre>{JSON.stringify(data.parsed, null, 2)}</pre></details>{!approved && <p className="hint">미리보기는 승인 전 상태이며, 승인 버튼을 눌러야 앱 DB에 승인 결과가 확정됩니다.</p>}</section>}
   </main>;
 }

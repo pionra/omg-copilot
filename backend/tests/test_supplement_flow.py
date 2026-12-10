@@ -28,6 +28,38 @@ def _client_with_fixture() -> TestClient:
     return TestClient(app)
 
 
+def test_natural_language_location_variants_are_normalized() -> None:
+    event = {"summary": "공연", "location": "", "description": ""}
+    first = build_change_proposal(event, "장소는 올림픽홀")
+    second = build_change_proposal(event, "장소 = 올림픽홀")
+    assert first["location"] == second["location"] == ""
+    assert "올림픽홀" in first["description"]
+    assert (
+        first["change_plan"]["description"]["after"]
+        == second["change_plan"]["description"]["after"]
+    )
+
+
+def test_submission_splits_immediate_fields_and_confirmation_fields() -> None:
+    proposal = build_change_proposal(
+        {"summary": "공연", "location": "", "description": ""},
+        "장소: 올림픽홀\n공연일: 12/25\n카메라: 4대\n견적: 2500",
+    )
+    assert {item["field"] for item in proposal["items"]} == {
+        "location", "performance_date", "camera", "quote"
+    }
+    assert {item["policy"] for item in proposal["items"]} == {"immediate", "confirmation"}
+    assert proposal["approval_route"] == "manual"
+
+
+def test_empty_submission_has_no_approval_items() -> None:
+    proposal = build_change_proposal(
+        {"summary": "공연", "location": "", "description": ""}, "메모만 남김"
+    )
+    assert proposal["items"] == []
+    assert proposal["approval_allowed"] is False
+
+
 def test_supplement_examples_become_standard_field_changes_without_llm_math() -> None:
     first = build_change_proposal(
         {"summary": "공연-추", "location": "", "description": ""},
@@ -152,6 +184,19 @@ def test_valid_link_is_reused_and_legacy_event_id_redirects() -> None:
     legacy = client.get(f"/supplement/{event_id}", follow_redirects=False)
     assert legacy.status_code == 307
     assert legacy.headers["location"] == f"/supplement/{first.json()['token']}"
+
+
+def test_closed_request_gets_a_new_link() -> None:
+    client = _client_with_fixture()
+    event_id = _sync_store.load().events[4]["id"]
+    first = client.post("/supplement/links", json=_link(event_id)).json()
+    with SessionLocal.begin() as session:
+        request = session.get(SupplementRequest, first["request_id"])
+        assert request is not None
+        request.status = "approved"
+    second = client.post("/supplement/links", json=_link(event_id)).json()
+    assert second["token"] != first["token"]
+    assert second["request_id"] != first["request_id"]
 
 
 def test_preview_requires_nonempty_text_and_does_not_approve() -> None:

@@ -37,6 +37,10 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
     parsed: dict[str, Any] = {"fields": {}, "notes": []}
     labels = {
         "장소": "location",
+        "세팅일": "setup_date",
+        "세팅": "setup_date",
+        "공연일": "performance_date",
+        "공연": "performance_date",
         "td": "td",
         "감독": "director",
         "카메라": "camera",
@@ -46,8 +50,9 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
         line = line.strip()
         if not line:
             continue
-        if ":" in line:
-            label, value = (part.strip() for part in line.split(":", 1))
+        match = re.match(r"^([^:=]+?)\s*(?::|=|는)\s*(.+)$", line)
+        if match:
+            label, value = match.group(1).strip(), match.group(2).strip()
             key = labels.get(label.casefold(), labels.get(label, label))
             parsed["fields"][key] = value
             parsed[key] = value
@@ -120,6 +125,48 @@ def build_change_proposal(
         suffix = "\n".join(description_lines)
         after["description"] = f"{existing}\n{suffix}".strip() if existing else suffix
 
+    # Build a human-readable, item-level policy projection.  Venue and dates
+    # are safe after the submitter confirms; equipment and amounts stay queued.
+    items: list[dict[str, Any]] = []
+    parsed_fields = parsed.get("fields", {})
+    field_values = {
+        "location": location,
+        "setup_date": parsed_fields.get("setup_date"),
+        "performance_date": parsed_fields.get("performance_date"),
+        "camera": parsed_fields.get("camera"),
+        "quote": parsed_fields.get("quote"),
+    }
+    labels_for_items = {
+        "location": "장소", "setup_date": "세팅일", "performance_date": "공연일",
+        "camera": "카메라", "quote": "견적",
+    }
+    for key, value in field_values.items():
+        if not isinstance(value, str) or not value.strip():
+            continue
+        confirmation = key in {"camera", "quote"}
+        items.append({
+            "field": key,
+            "item": labels_for_items[key],
+            "value": value.strip(),
+            "before": before["location"] if key == "location" else before["description"],
+            "after": after["location"] if key == "location" else after["description"],
+            "policy": "confirmation" if confirmation else "immediate",
+            "immediate": not confirmation,
+            "requires_confirmation": confirmation,
+            "reason": "금액·장비 정보는 관리자 확인 필요" if confirmation else "장소·날짜는 담당자 확인 후 즉시 반영",
+        })
+    if money_people and not any(item["field"] == "quote" for item in items):
+        items.append({
+            "field": "quote",
+            "item": "견적",
+            "value": ", ".join(f"{name} {amount}만원" for name, _, amount in money_people),
+            "before": before["location"],
+            "after": after["location"],
+            "policy": "confirmation",
+            "immediate": False,
+            "requires_confirmation": True,
+            "reason": "금액·장비 정보는 관리자 확인 필요",
+        })
     field_status = "needs_confirmation" if uncertain else "pending"
     route, route_reasons = approval_route(before, after, raw_text, uncertain=uncertain)
     plan = {
@@ -144,6 +191,9 @@ def build_change_proposal(
         "status": field_status,
         "approval_route": route,
         "approval_reasons": route_reasons,
+        "items": items,
+        "approval_allowed": bool(items),
+        "notes": parsed.get("notes", []),
     }
 
 
@@ -308,7 +358,8 @@ def create_link(
             )
             .order_by(SupplementLink.created_at.desc())
         )
-        if current_request is not None:
+        reusable_statuses = {"open", "sent", "responded", "pending_approval", "needs_confirmation"}
+        if current_request is not None and current_request.status in reusable_statuses:
             current_link = session.scalar(
                 select(SupplementLink)
                 .where(SupplementLink.supplement_request_id == current_request.id)
@@ -387,6 +438,8 @@ def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str,
         }
         if request.approved_at else None,
         "change_proposal": input_payload.get("change_proposal"),
+        "items": (input_payload.get("change_proposal") or {}).get("items", []),
+        "approval_allowed": bool((input_payload.get("change_proposal") or {}).get("approval_allowed")),
         "queue_id": input_payload.get("queue_id"),
         "expires_at": None,
     }
@@ -409,10 +462,12 @@ def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
             raise HTTPException(status_code=409, detail="supplement already approved")
         masked_text = mask_text(raw_text)
         parsed = parse_supplement_text(masked_text)
+        proposal = build_change_proposal(raw_event, masked_text)
         request.input_payload = {
             "raw_text": raw_text,
             "masked_raw_text": masked_text,
             "parsed": parsed,
+            "change_proposal": proposal,
         }
         request.response_at = _now()
         request.status = "responded"
@@ -421,6 +476,9 @@ def preview(token: str, raw_event: dict[str, Any], raw_text: str) -> dict[str, A
             "status": "preview",
             "raw_text": masked_text,
             "parsed": parsed,
+            "change_proposal": proposal,
+            "items": proposal.get("items", []),
+            "approval_allowed": proposal.get("approval_allowed", False),
             "calendar_writeback": False,
         }
 
@@ -444,6 +502,8 @@ def approve(
         from .writeback import ConfirmationQueue
 
         proposal = build_change_proposal(raw_event, raw_text, inputter=inputter)
+        if not proposal.get("approval_allowed"):
+            raise HTTPException(status_code=422, detail="인식된 보완 항목이 없어 승인할 수 없습니다")
         source = session.scalar(
             select(EventVersion)
             .where(
