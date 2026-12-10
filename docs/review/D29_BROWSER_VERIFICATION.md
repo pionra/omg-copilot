@@ -20,7 +20,15 @@
 - `d29-captures/d29-detail-browser.png`
 - `d29-captures/d29-board-browser.png`
 
-캡처는 `make check`의 실제 Playwright 서버에서 현재 feature 브랜치 화면을 렌더링한 결과다. Playwright fixture 라우팅으로 외부 Calendar/Gmail 쓰기는 발생하지 않았다.
+캡처는 `make check`의 실제 Playwright 서버에서 현재 feature 브랜치 화면을 렌더링한 결과다. Playwright fixture 라우팅으로 외부 Calendar/Gmail 쓰기는 발생하지 않았다. Playwright 테스트의 회귀 산출물은 `frontend/test-results/`에 저장하며, 이 문서의 `d29-captures/`에는 의도적인 D-29 캡처만 둔다.
+
+## 재검증
+
+- 브랜치: `feature/t_aa13ef6b` (`1dfa6c0`)
+- 실행: `make check`
+- 결과: backend 194건, fixture 13건, Playwright 22건, ruff/mypy/ESLint/TypeScript 모두 통과
+- `test_manual_normalization_records_classification_and_review_runs`는 임시 `ADMIN_PASSWORD`와 `CLASSIFY_PROVIDER=rules`로 fixture sync 후 실행되어 해당 이벤트의 `collector_parser`·`review_supplement` 실행 기록을 read-back한다.
+- 외부 Calendar/Gmail·지급·회계 쓰기는 실행하지 않았다.
 
 ## 구현 확인 메모
 - `GET /board/events/{event_id}`가 `title_status`, `review_status`, `missing_count`, 원본 `html_link`를 함께 반환한다.
