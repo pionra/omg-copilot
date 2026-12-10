@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { displayText, maskSensitiveDisplay } from "../../../lib/display";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
 type SupplementItem = { field: string; item: string; value: string; before: string; after: string; policy: string; immediate: boolean; requires_confirmation: boolean; reason: string };
@@ -62,6 +63,6 @@ export default function SupplementPage({ params }: { params: { token: string } }
     {error && <div className="notice error" role="alert">{error}</div>}
     {message && <div className="notice success" role="status">{message}{reasons.length > 0 && <small>관리자 확인 이유: {reasons.join(" · ")}</small>}</div>}
     <section className="detail-card"><label htmlFor="supplement-text">보완 내용</label><textarea id="supplement-text" value={text} onChange={event => setText(event.target.value)} disabled={approved || busy} placeholder="장소:\n세팅일:\n공연일:\n카메라:\n견적:\n기타 메모:" /><div className="supplement-actions"><button className="primary-button" onClick={() => void preview()} disabled={approved || busy || !text.trim()}>파싱 미리보기</button><button className="approve-button" onClick={() => void approve()} disabled={approved || busy || data.status !== "responded" || data.approval_allowed !== true}>승인</button></div>{data.status === "responded" && data.approval_allowed !== true && <p className="hint">인식된 보완 항목이 없어 승인할 수 없습니다. 장소·날짜·카메라·견적을 입력해 주세요.</p>}</section>
-    {data.parsed && <section className="detail-card" aria-label="파싱 미리보기"><h2>파싱 미리보기</h2>{data.items?.length ? data.items.map(item => <article className="detail-card" key={item.field}><strong>{item.item}: {item.value}</strong><p>변경 전: {item.before || "(없음)"}</p><p>변경 후: {item.after}</p><p>{item.immediate ? "즉시 반영 후보" : "관리자 확인 필요"} · {item.reason}</p></article>) : <p>인식된 항목이 없습니다.</p>}<details><summary>원시 JSON 보기</summary><pre>{JSON.stringify(data.parsed, null, 2)}</pre></details>{!approved && <p className="hint">미리보기는 승인 전 상태이며, 승인 버튼을 눌러야 앱 DB에 승인 결과가 확정됩니다.</p>}</section>}
+    {data.parsed && <section className="detail-card" aria-label="파싱 미리보기"><h2>파싱 미리보기</h2>{data.items?.length ? data.items.map(item => <article className="detail-card" key={item.field}><strong>{item.item}: {displayText(item.value, item.field)}</strong><p>변경 전: {displayText(item.before, item.field)}</p><p>변경 후: {displayText(item.after, item.field)}</p><p>{item.immediate ? "즉시 반영 후보" : "관리자 확인 필요"} · {item.reason}</p></article>) : <p>인식된 항목이 없습니다.</p>}<details><summary>원시 JSON 보기</summary><pre>{JSON.stringify(maskSensitiveDisplay(data.parsed), null, 2)}</pre></details>{!approved && <p className="hint">미리보기는 승인 전 상태이며, 승인 버튼을 눌러야 앱 DB에 승인 결과가 확정됩니다.</p>}</section>}
   </main>;
 }

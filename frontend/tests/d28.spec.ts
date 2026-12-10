@@ -73,10 +73,11 @@ test("queue shows why an item waits and approves it with the admin password", as
   await page.goto("/queue");
   await expect(page.getByRole("heading", { name: "확인 필요" })).toBeVisible();
   await expect(page.getByText("위치 칸(인원·금액) 변경")).toBeVisible();
-  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(30)");
+  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(●●)");
   await page.getByRole("button", { name: "승인하고 캘린더 반영" }).click();
   await expect(page.locator(".notice.error")).toContainText("관리자 비밀번호를 먼저 입력하세요");
   await page.getByLabel("관리자 비밀번호").fill("admin-secret");
+  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(30)");
   await page.getByRole("button", { name: "승인하고 캘린더 반영" }).click();
   await expect(page.locator(".notice.success")).toContainText("버전 v3");
   expect(sentPassword).toBe("admin-secret");

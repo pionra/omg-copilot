@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { displayText } from "../../lib/display";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
 
@@ -112,6 +113,7 @@ export default function QueuePage() {
     {items.map(item => {
       const actionable = item.status === "pending" || item.status === "write_failed";
       const plan = Object.entries(item.change_plan ?? {});
+      const reveal = password.length > 0;
       return <article className="queue-item" key={item.id} aria-label={`변경안 ${item.event_title ?? item.event_id}`}>
         <header>
           <h2>{item.event_title ?? item.event_id}</h2>
@@ -124,8 +126,8 @@ export default function QueuePage() {
           </div>
         </header>
         {item.approval_route === "auto" ? <p className="muted">자동 반영 대상(금액·인원 변경 없음)</p> : (item.approval_reasons ?? []).length > 0 && <div className="queue-reasons" aria-label="관리자 확인 이유">{item.approval_reasons?.map(reason => <span key={reason}>{reason}</span>)}</div>}
-        {item.input_original && <p><strong>담당자 원문:</strong> {item.input_original}</p>}
-        {plan.length > 0 ? plan.map(([field, change]) => <div className="diff-row" key={field}><strong>{FIELD_LABELS[field] ?? field}</strong><pre aria-label={`${FIELD_LABELS[field] ?? field} 변경 전`}>{change.before || "(비어 있음)"}</pre><pre className="after" aria-label={`${FIELD_LABELS[field] ?? field} 변경 후`}>{change.after || "(비어 있음)"}</pre></div>) : <p className="muted">{item.reason}</p>}
+        {item.input_original && <p><strong>담당자 원문:</strong> {displayText(item.input_original, undefined, reveal)}</p>}
+        {plan.length > 0 ? plan.map(([field, change]) => <div className="diff-row" key={field}><strong>{FIELD_LABELS[field] ?? field}</strong><pre aria-label={`${FIELD_LABELS[field] ?? field} 변경 전`}>{displayText(change.before, field, reveal)}</pre><pre className="after" aria-label={`${FIELD_LABELS[field] ?? field} 변경 후`}>{displayText(change.after, field, reveal)}</pre></div>) : <p className="muted">{item.reason}</p>}
         {item.approved_by && <p className="muted">{item.status === "written" ? "반영" : "결정"}: {item.approved_by}{item.approved_at ? ` · ${when(item.approved_at)}` : ""}</p>}
         {item.status === "rejected" && item.error && <p className="muted">반려 사유: {item.error}</p>}
         {item.status === "write_failed" && item.error && <p className="notice error">반영 실패: {item.error}</p>}

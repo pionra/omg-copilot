@@ -57,7 +57,7 @@ test("try missing example displays four missing fields and location evidence", a
   await expect(result).toContainText('"세팅일·공연일 구분"');
   await expect(result).toContainText('"카메라 수량"');
   await expect(result).toContainText('"견적"');
-  await expect(result).toContainText("추(TD)-희관(60)");
+  await expect(result).toContainText("추(TD)-희관(●●)");
   await expect(result).not.toContainText("24일 공연");
 });
 

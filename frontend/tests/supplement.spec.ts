@@ -66,7 +66,7 @@ test("mixed supplement preview shows field-level persisted and queued candidates
   await expect(preview).toContainText("변경 후: 올림픽홀");
   await expect(preview).toContainText("변경 후: 12/25");
   await expect(preview).toContainText("변경 후: 미반영 후보: 4대");
-  await expect(preview).toContainText("변경 후: 미반영 후보: 2500");
+  await expect(preview).toContainText("변경 후: ●●");
   await page.getByRole("button", { name: "승인" }).click();
   await expect(page.getByText("관리자 확인 후 캘린더에 반영됩니다")).toBeVisible();
   const persisted = await (await page.request.get(`/api/supplement/${token}`)).json();
