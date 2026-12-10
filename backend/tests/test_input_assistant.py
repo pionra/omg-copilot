@@ -212,13 +212,13 @@ def test_text_without_openai_uses_rule_fallback_and_never_writes_before_approval
     assert result["change"]["confidence"]["person"] >= 0.5
 
 
-def test_provider_defaults_to_gemini_and_rejects_unknown(monkeypatch):
+def test_provider_defaults_to_openai_and_rejects_unknown(monkeypatch):
     from app.input_assistant import provider_from_environment
 
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
-    assert provider_from_environment() == "gemini"
-    monkeypatch.setenv("LLM_PROVIDER", "openai")
     assert provider_from_environment() == "openai"
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    assert provider_from_environment() == "gemini"
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
     with pytest.raises(ValueError, match="LLM_PROVIDER"):
         provider_from_environment()

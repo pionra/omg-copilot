@@ -1,0 +1,175 @@
+# ruff: noqa: E501
+"""GPT classification agent: evidence check, code totals, fallback and real originals."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.agents import analysis
+from app.agents.analysis import analyze_event
+from app.agents.classify import FIELDS, classify_event, response_schema
+
+SNAPSHOT = Path(__file__).parents[2] / "fixtures" / "calendar_snapshot_2026-11-21.json"
+
+JAURIM = {
+    "id": "jaurim",
+    "summary": "자우림콘서트-추(모티브)",
+    "start": {"date": "2026-12-18"},
+    "end": {"date": "2026-12-21"},
+    "location": "쌍(TD)-은석(90).상진(90).박성준(90).종인(90)",
+    "description": "EFP 3 (1700+4414)\ncam3+TD\n\n올림픽홀\n17일 세팅 리허설 -쌍,이서,규\n18-20일 공연\n\n1000",
+}
+CHRISTMAS = {
+    "id": "xmas",
+    "summary": "크리스마스콘서트-추(EFP)",
+    "start": {"date": "2026-12-23"},
+    "end": {"date": "2026-12-25"},
+    "location": "추(TD)-희관(60)",
+    "description": "24일 공연",
+}
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OMG_CLASSIFY_CACHE_PATH", str(tmp_path / "cache.json"))
+    analysis.clear_cache_for_tests()
+
+
+def _event(prefix: str, must: str = "") -> dict[str, Any]:
+    events = json.loads(SNAPSHOT.read_text())
+    return next(
+        e for e in events if e.get("summary", "").startswith(prefix) and must in e.get("description", "")
+    )
+
+
+def test_rules_read_real_originals_without_label_words() -> None:
+    sandeul = analyze_event(_event("산들콘서트"))["normalized"]
+    assert sandeul["venue"] == "블루스퀘어"
+    assert sandeul["setup_dates"] == ["2026-10-02"]
+    assert sandeul["show_dates"] == ["2026-10-03", "2026-10-04"]
+    assert sandeul["total_camera_count"] == 2 and sandeul["camera_operators"] == 2
+    assert sandeul["vehicles"] == ["4414"] and sandeul["rental"] == ["1700"]
+    assert sandeul["quote"] == 200
+    assert sandeul["missing"] == []
+
+    berry = analyze_event(_event("베리베리콘서트"))["normalized"]
+    assert berry["venue"] == "KBS아레나"
+    assert berry["total_camera_count"] == 7  # EFP 4 + 짐벌 1 + 셀프캠 2 (not 12)
+    assert berry["camera_operators"] == 4 and berry["unmanned_cameras"] == 3
+    assert berry["assistants"] == 1
+    assert berry["models"] == ["1400"] and berry["vehicles"] == ["3131"]
+    assert berry["lenses"] == ["60배", "55배"]
+
+    tencm = analyze_event(_event("10cm콘서트", "EFP 5"))["normalized"]
+    assert tencm["venue"] == "올림픽홀"
+    assert tencm["show_dates"] == ["2026-10-09", "2026-10-10", "2026-10-11"]
+    assert tencm["total_camera_count"] == 6 and tencm["camera_operators"] == 6
+    assert tencm["dolly"] == 1 and tencm["recording"] is True
+    assert tencm["quote"] == 3000 and tencm["vat"] == 300
+    assert tencm["checks"] == []  # cam6 == 규·상진·은재·상민·허민·대엽 (임민 = 달리)
+
+
+def test_camera_operator_mismatch_is_caught_and_missing_example_has_four_items() -> None:
+    jaurim = analyze_event(JAURIM)["normalized"]
+    assert jaurim["missing"] == []
+    assert jaurim["setup_dates"] == ["2026-12-17"]
+    assert jaurim["show_dates"] == ["2026-12-18", "2026-12-19", "2026-12-20"]
+    assert any(check["reason"] == "camera_operator_count_mismatch" for check in jaurim["checks"])
+
+    xmas = analyze_event(CHRISTMAS)["normalized"]
+    assert [m["item"] for m in xmas["missing"]] == ["장소", "세팅일·공연일 구분", "카메라 수량", "견적"]
+
+
+def _fake_gpt(**overrides: Any):
+    def llm(raw: dict[str, Any]) -> dict[str, Any]:
+        base = {name: {"value": None, "evidence": "", "confidence": 0.0} for name in FIELDS}
+        for name in ("setup_dates", "setup_people", "rehearsal_dates", "rehearsal_people", "show_dates",
+                     "show_day_people", "camera_items", "lenses", "models", "vehicles", "rental",
+                     "own_gear", "travel"):
+            base[name]["value"] = []
+        base["recording"]["value"] = False
+        base.update(overrides)
+        return base
+
+    return llm
+
+
+def test_gpt_values_are_kept_only_with_literal_evidence_and_totals_are_code() -> None:
+    llm = _fake_gpt(
+        venue={"value": "올림픽홀", "evidence": "올림픽홀", "confidence": 0.95},
+        camera_items={"value": [{"name": "EFP", "count": 3}], "evidence": "EFP 3", "confidence": 0.95},
+        camera_operators={"value": 3, "evidence": "cam3", "confidence": 0.95},
+        # Hallucinated value: the phrase is not in the original text.
+        quote_manwon={"value": 1500, "evidence": "견적 1500", "confidence": 0.9},
+    )
+    normalized = classify_event(JAURIM, llm=llm)["normalized"]
+    assert normalized["source"] == "gpt"
+    assert normalized["venue"] == "올림픽홀"
+    assert normalized["total_camera_count"] == 3  # computed by code
+    # The fake 1500 is dropped; the rule value from the real last line fills the gap.
+    assert normalized["quote"] == 1000
+    assert any(e["reason"] == "evidence_not_in_source" for e in normalized["caught_errors"])
+
+
+def test_gpt_failure_falls_back_to_rules_and_records_caught_error() -> None:
+    def broken(raw: dict[str, Any]) -> dict[str, Any]:
+        raise TimeoutError("slow")
+
+    normalized = classify_event(JAURIM, llm=broken)["normalized"]
+    assert normalized["source"] == "rules_fallback"
+    assert normalized["venue"] == "올림픽홀"
+    assert normalized["caught_errors"][0]["reason"] == "llm_failed_rules_fallback"
+
+
+def test_low_gpt_confidence_needs_human_check() -> None:
+    llm = _fake_gpt(venue={"value": "올림픽홀", "evidence": "올림픽홀", "confidence": 0.4})
+    normalized = analyze_event(JAURIM, llm=llm)["normalized"]
+    assert {"field": "venue", "reason": "low_confidence"} == {
+        k: v for k, v in next(c for c in normalized["checks"] if c["field"] == "venue").items()
+        if k in {"field", "reason"}
+    }
+
+
+def test_strict_schema_is_valid_for_structured_outputs() -> None:
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                assert node["additionalProperties"] is False
+                assert set(node["required"]) == set(node["properties"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(response_schema())
+
+
+def test_analysis_cache_avoids_second_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = {"n": 0}
+
+    def counting(raw: dict[str, Any]) -> dict[str, Any]:
+        calls["n"] += 1
+        return _fake_gpt()(raw)
+
+    monkeypatch.setattr("app.agents.analysis.default_llm", lambda: counting)
+    analyze_event(JAURIM)
+    analyze_event(JAURIM)
+    assert calls["n"] == 1
+
+
+def test_settlement_review_rejects_invented_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.agents.settlement_review import SettlementReviewAgent
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        "app.llm_openai.chat_text", lambda **_: "희관 외주 합계는 9999만원입니다."
+    )
+    result = SettlementReviewAgent().review(
+        {"by_person": {"희관": 60}, "total_amount_manwon": 60, "needs_review": []}
+    )
+    assert result["source"] == "규칙"
+    assert result["caught_error"] == "llm_number_out_of_scope"

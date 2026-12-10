@@ -44,9 +44,10 @@ def test_try_preview_missing_example_has_four_required_fields_and_preserves_loca
     assert [item["item"] for item in body["missing"]] == [
         "장소", "세팅일·공연일 구분", "카메라 수량", "견적",
     ]
-    assert body["normalized"]["venue"] == "추(TD)-희관(60)"
-    assert body["evidence"]["venue"]["value"] == "추(TD)-희관(60)"
-    assert body["evidence"]["venue"]["value"] != "24일 공연"
+    # SPEC 5: the location field lists people; it is never the venue.
+    assert body["normalized"]["venue"] is None
+    assert body["evidence"]["venue"]["value"] is None
+    assert body["normalized"]["show_dates"] == ["2026-12-24"]
 
 
 def test_try_calendar_requires_admin_and_reports_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:

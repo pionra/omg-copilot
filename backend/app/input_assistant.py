@@ -156,47 +156,56 @@ class GeminiRequestError(RuntimeError):
         super().__init__(f"Gemini {status_code}")
 
 
-class OpenAIExtractionAdapter:
-    """Small server-side adapter using strict structured JSON output."""
-
-    def __init__(self, api_key: str, model: str) -> None:
-        from openai import OpenAI
-
-        self.client = OpenAI(api_key=api_key)
-        self.model = model
-
-    def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[{"role": "user", "content": f"후보 일정: {candidates}\n입력: {text}"}],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "input_assistant_change",
-                    "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "properties": {
-                            "change_type": {"type": "string"},
-                            "fields": {"type": "object"},
-                            "confidence": {
-                                "type": "object",
-                                "additionalProperties": {"type": "number"},
-                            },
-                        },
-                        "required": ["change_type", "fields", "confidence"],
-                        "additionalProperties": False,
-                    },
+def _openai_change_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "change_type": {"type": "string", "enum": list(ALLOWED_CHANGE_TYPES)},
+            "fields": {
+                "type": "object",
+                "properties": {
+                    name: {
+                        "type": "integer" if name in {"amount_manwon", "td_fee"} else "string",
+                        "description": _FIELD_DESCRIPTIONS[name],
+                    }
+                    for name in ALLOWED_FIELD_NAMES
                 },
             },
+            "confidence": {
+                "type": "object",
+                "properties": {name: {"type": "number"} for name in ALLOWED_FIELD_NAMES},
+            },
+        },
+        "required": ["change_type", "fields", "confidence"],
+    }
+
+
+class OpenAIExtractionAdapter:
+    """GPT adapter: same prompt and server-side validation as the Gemini adapter."""
+
+    def __init__(self, api_key: str = "", model: str | None = None) -> None:
+        # The shared client reads OPENAI_API_KEY/OPENAI_MODEL; arguments are kept
+        # for backward compatibility with existing call sites.
+        self.model = model
+        self.fallback_reason: str | None = None
+
+    def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        from .llm_openai import chat_json
+
+        value = chat_json(
+            system="너는 방송 중계 일정 변경 요청을 구조화하는 입력 비서다. JSON만 답한다.",
+            user=extraction_prompt(text, candidates),
+            schema=_openai_change_schema(),
+            schema_name="input_assistant_change",
+            strict=False,
+            max_tokens=1500,
         )
-        content = response.choices[0].message.content or "{}"
-        return parse_structured_change(decode_llm_json(content)).model_dump()
+        return parse_structured_change(value).model_dump()
 
 
 def provider_from_environment() -> str:
     """Return the configured provider, failing closed for typos."""
-    provider = os.getenv("LLM_PROVIDER", "gemini").strip().lower() or "gemini"
+    provider = os.getenv("LLM_PROVIDER", "openai").strip().lower() or "openai"
     if provider not in {"gemini", "openai"}:
         raise ValueError("LLM_PROVIDER must be one of: gemini, openai")
     return provider
@@ -296,6 +305,26 @@ def _gemini_text(response: dict[str, Any]) -> str:
     return text
 
 
+def extraction_prompt(text: str, candidates: list[dict[str, Any]]) -> str:
+    return f"""후보 일정: {candidates}
+입력: {text}
+SPEC 4·5장 규칙: person은 외주 인원, td_name은 TD 지정자, amount_manwon/td_fee는 만원 정수,
+role은 역할, equipment/rental은 장비·렌탈, vehicle은 차량 종류·대수만, status_flag는 제목 플래그다.
+문장형 지시문은 필드에 복사하지 말고 값만 추출한다. 후보가 하나면 target_event_id를 선택한다.
+허용 fields: {", ".join(ALLOWED_FIELD_NAMES)}. 금액은 정수, vehicle은 종류·대수만 허용한다.
+한국어 예시:
+1. '윈터페스타에 소연 30만 원 추가해 줘' → person_add, person=소연, amount_manwon=30
+2. '콘서트에서 선겸 삭제' → person_remove, person=선겸
+3. '촬영 인원을 규에서 소연으로 교체' → person_replace, person=소연, role=규
+4. '윈터페스타 TD를 성현으로 지정' → td_assign, td_name=성현
+5. '공연 제목에 -취소예정 추가' → status_flag, status_flag_action=add, status_flag=-취소예정
+6. '공연 제목의 -예정 삭제' → status_flag, status_flag_action=remove, status_flag=-예정
+7. '카메라 장비 추가' → equipment, equipment=카메라
+8. '1톤 차량 2대 준비' → vehicle, vehicle=1톤 2대
+9. '베리베리 콘서트에서 예지(40)으로 바꿔줘' → person_amount_change, person=예지, amount_manwon=40
+구조화 변경만 JSON으로 반환하세요."""
+
+
 class GeminiAdapter:
     """Gemini text/audio adapter with server-side schema validation."""
 
@@ -372,23 +401,7 @@ class GeminiAdapter:
         }
 
     def extract(self, text: str, candidates: list[dict[str, Any]]) -> dict[str, Any]:
-        prompt = f"""후보 일정: {candidates}
-입력: {text}
-SPEC 4·5장 규칙: person은 외주 인원, td_name은 TD 지정자, amount_manwon/td_fee는 만원 정수,
-role은 역할, equipment/rental은 장비·렌탈, vehicle은 차량 종류·대수만, status_flag는 제목 플래그다.
-문장형 지시문은 필드에 복사하지 말고 값만 추출한다. 후보가 하나면 target_event_id를 선택한다.
-허용 fields: {", ".join(ALLOWED_FIELD_NAMES)}. 금액은 정수, vehicle은 종류·대수만 허용한다.
-한국어 예시:
-1. '윈터페스타에 소연 30만 원 추가해 줘' → person_add, person=소연, amount_manwon=30
-2. '콘서트에서 선겸 삭제' → person_remove, person=선겸
-3. '촬영 인원을 규에서 소연으로 교체' → person_replace, person=소연, role=규
-4. '윈터페스타 TD를 성현으로 지정' → td_assign, td_name=성현
-5. '공연 제목에 -취소예정 추가' → status_flag, status_flag_action=add, status_flag=-취소예정
-6. '공연 제목의 -예정 삭제' → status_flag, status_flag_action=remove, status_flag=-예정
-7. '카메라 장비 추가' → equipment, equipment=카메라
-8. '1톤 차량 2대 준비' → vehicle, vehicle=1톤 2대
-9. '베리베리 콘서트에서 예지(40)으로 바꿔줘' → person_amount_change, person=예지, amount_manwon=40
-구조화 변경만 JSON으로 반환하세요."""
+        prompt = extraction_prompt(text, candidates)
         response = self._generate(self._payload([{"text": prompt}], schema=_GEMINI_RESPONSE_SCHEMA))
         value = decode_llm_json(_gemini_text(response))
         # The server, rather than the model, is authoritative for validation.

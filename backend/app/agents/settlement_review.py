@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
+
+_REVIEW_CACHE: dict[str, dict[str, Any]] = {}
+
+_SYSTEM = (
+    "너는 방송 중계 회사의 월 정산 검토 에이전트다. 코드가 계산한 정산 결과(JSON)만 보고 "
+    "정산 담당자가 먼저 확인할 점을 한국어 3~5줄로 쓴다. 한 줄에 한 문장. "
+    "숫자는 입력 JSON에 있는 숫자만 그대로 쓰고 새로 계산하거나 합산하지 않는다. "
+    "세금은 계산하지 않는다(세무사 처리)."
+)
 
 
 class SettlementReviewAgent:
@@ -89,6 +100,35 @@ class SettlementReviewAgent:
             "lines": lines,
             "caught_error": caught_error,
         }
+
+
+    def review(self, calculation: dict[str, Any]) -> dict[str, Any]:
+        """GPT writes the summary when configured; code still guards every number."""
+        from ..llm_openai import LLMUnavailable, chat_text, openai_configured
+
+        if not openai_configured():
+            return self.summarize(calculation)
+        compact = {
+            key: calculation.get(key)
+            for key in (
+                "period_month", "total_amount_manwon", "quote_total_manwon",
+                "labor_ratio_percent", "equipment_total_manwon", "vendor_total_manwon",
+                "by_person", "needs_review",
+            )
+        }
+        material = json.dumps(compact, ensure_ascii=False, sort_keys=True, default=str)
+        key = hashlib.sha256(material.encode("utf-8")).hexdigest()
+        if key in _REVIEW_CACHE:
+            return dict(_REVIEW_CACHE[key])
+        try:
+            text = chat_text(system=_SYSTEM, user=material)
+        except LLMUnavailable:
+            result = self.summarize(calculation)
+            result["caught_error"] = result.get("caught_error") or "llm_unavailable_rules_fallback"
+            return result
+        result = self.summarize(calculation, text)
+        _REVIEW_CACHE[key] = dict(result)
+        return result
 
 
 __all__ = ["SettlementReviewAgent"]

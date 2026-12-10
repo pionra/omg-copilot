@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 
+from .agents.analysis import analyze_event, is_manually_normalized
 from .agents.settlement_review import SettlementReviewAgent
 from .config import classify_since
 from .db import SessionLocal, database_is_reachable, engine
@@ -366,6 +367,7 @@ class InputAssistantPreviewRequest(BaseModel):
 class TryPreviewRequest(BaseModel):
     title: str
     date: str
+    end_date: str | None = None
     location: str = ""
     description: str = ""
 
@@ -556,7 +558,7 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
                     }
             except FileNotFoundError:
                 pass
-        review = SettlementReviewAgent().summarize(snapshot)
+        review = SettlementReviewAgent().review(snapshot)
         return {
             "period_month": period_month,
             "status": period.status if period else "draft",
@@ -606,7 +608,7 @@ def close_settlement(
             "status": "closed",
             "period_id": period.id,
             "snapshot": snapshot,
-            "review_agent": SettlementReviewAgent().summarize(snapshot),
+            "review_agent": SettlementReviewAgent().review(snapshot),
         }
 
 
@@ -789,27 +791,22 @@ def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict
 
 @app.post("/try/preview")
 def try_preview(payload: TryPreviewRequest) -> dict[str, object]:
-    """Classify and review draft input without touching Calendar."""
-    from .agents.classify import classify_event
-    from .review import review_event
+    """Classify (GPT + code checks) and review draft input without touching Calendar."""
+    from .agents.analysis import analyze_event
 
+    last_day = payload.end_date or payload.date
+    exclusive_end = (datetime.fromisoformat(last_day) + timedelta(days=1)).date().isoformat()
     raw = {
         "id": "try-preview",
         "summary": payload.title,
         "location": payload.location,
         "description": payload.description,
         "start": {"date": payload.date},
-        "end": {"date": payload.date},
+        "end": {"date": exclusive_end},
     }
-    classified = classify_event(raw)
-    reviewed = review_event(classified, include_optional=False)
-    normalized = classified.get("normalized", {})
-    if not isinstance(normalized, dict):
-        normalized = {}
-    # The preview contract is the source of truth for the displayed review;
-    # replace the parser's initial review projection with the demo-scoped one.
-    normalized["review"] = reviewed
-    normalized["missing"] = reviewed.get("missing", [])
+    analyzed = analyze_event(raw)
+    normalized = analyzed["normalized"]
+    reviewed = normalized.get("review", {})
     return {
         "status": "preview",
         "calendar_write": False,
@@ -820,6 +817,8 @@ def try_preview(payload: TryPreviewRequest) -> dict[str, object]:
         "source": normalized.get("source", "rules"),
         "confidence": normalized.get("confidence", {}),
         "missing": reviewed.get("missing", normalized.get("missing", [])),
+        "checks": normalized.get("checks", []),
+        "field_labels": normalized.get("field_labels", {}),
     }
 
 
@@ -828,7 +827,9 @@ def try_add_to_calendar(payload: TryInsertRequest) -> dict[str, object]:
     """Insert into the allowlisted test calendar after administrator auth."""
     if not admin_password_matches(payload.admin_password):
         raise HTTPException(status_code=403, detail="administrator authentication failed")
-    end_date = (datetime.fromisoformat(payload.date) + timedelta(days=1)).date().isoformat()
+    end_date = (
+        datetime.fromisoformat(payload.end_date or payload.date) + timedelta(days=1)
+    ).date().isoformat()
     raw = {
         "summary": payload.title,
         "location": payload.location,
@@ -972,17 +973,21 @@ def read_board_events(
         snapshot = _sync_store.load()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
-    parser = CalendarParser()
     events: list[dict[str, object]] = []
     for raw in snapshot.events:
-        if not event_is_auto_classifiable(raw):
+        if not event_is_auto_classifiable(raw) and not is_manually_normalized(raw.get("id")):
             normalized = raw_event_projection(raw)
         else:
-            normalized = parser.parse({"raw": raw})["normalized"]
+            normalized = analyze_event(raw)["normalized"]
         if needs_normalization and not (
             normalized.get("source") in {"rules", "rules_fallback"}
             or normalized.get("missing")
+            or normalized.get("checks")
             or normalized.get("category") in {None, "미분류"}
+            or (
+                normalized.get("review_status") == "not_normalized"
+                and normalized.get("category") == "중계"
+            )
         ):
             continue
         if category != "all" and normalized["category"] != category:
@@ -1003,6 +1008,11 @@ def read_board_events(
                     "td": normalized.get("td", []),
                     "pay": normalized.get("pay", []),
                     "flags": normalized.get("flags", []),
+                    "missing_count": len(normalized.get("missing", []) or []),
+                    "check_count": len(normalized.get("checks", []) or []),
+                    "review_status": normalized.get("review_status"),
+                    "title_status": normalized.get("title_status", normalized.get("status")),
+                    "classification_source": normalized.get("source"),
                 },
                 "source": {"event_id": raw["id"], "title": raw.get("summary", ""), "date": date},
             }
@@ -1095,8 +1105,8 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
         raw = {**raw, **override}
     parsed = (
         {"raw": raw, "normalized": raw_event_projection(raw)}
-        if not event_is_auto_classifiable(raw)
-        else CalendarParser().parse({"raw": raw})
+        if not event_is_auto_classifiable(raw) and not is_manually_normalized(event_id)
+        else analyze_event(raw)
     )
     normalized = parsed["normalized"]
     return {
@@ -1113,7 +1123,9 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
             "status": normalized.get("status"),
             "category": normalized.get("category"),
             "missing": normalized.get("missing", []),
+            "checks": normalized.get("checks", []),
             "flags": normalized.get("flags", []),
+            "classification_source": normalized.get("source"),
         },
     }
 
@@ -1131,14 +1143,25 @@ def normalize_event(event_id: str, payload: NormalizationRequest) -> dict[str, o
         raw = next(event for event in _sync_store.load().events if event.get("id") == event_id)
     except (FileNotFoundError, StopIteration) as exc:
         raise HTTPException(status_code=404, detail="event not found") from exc
-    from .agents.classify import classify_event
+    from .agents.analysis import analyze_event, mark_manually_normalized
 
-    previous = CalendarParser().parse({"raw": raw})["normalized"]
+    previous = raw_event_projection(raw) if not is_manually_normalized(event_id) else (
+        analyze_event(raw)["normalized"]
+    )
+    analyzed = analyze_event(raw)["normalized"]
+    # The result is stored in the app (not in the Calendar text); the event is
+    # treated as normalized from now on.  Calendar text changes still require
+    # a separate human-approved write-back.
+    mark_manually_normalized(event_id)
     proposal = {
         "event_id": event_id,
         "previous": previous,
-        "next": classify_event(raw)["normalized"],
+        "next": analyzed,
+        "missing": analyzed.get("missing", []),
+        "checks": analyzed.get("checks", []),
+        "source": analyzed.get("source"),
         "calendar_updated": False,
+        "saved_in_app": True,
         "status": "pending_approval",
     }
     _normalization_proposals[event_id] = proposal
@@ -1181,11 +1204,10 @@ def approve_normalization(
         if event.get("id") == event_id
     )
     proposal["status"] = "approved"
-    proposal["calendar_updated"] = (
-        read_back.get("extendedProperties", {}).get("private", {}).get("omg_normalization_status")
-        == "approved"
-    )
-    proposal["calendar_read_back"] = read_back
+    # Only the local fixture seam was updated here; never report a Calendar write.
+    proposal["calendar_updated"] = False
+    proposal["saved_in_app"] = True
+    proposal["fixture_read_back"] = read_back
     return proposal
 
 
@@ -1411,16 +1433,15 @@ async def input_assistant_audio(
         else:
             if not os.getenv("OPENAI_API_KEY"):
                 raise RuntimeError("OpenAI speech recognition is not configured; use text input")
-            from openai import OpenAI
+            from .llm_openai import LLMUnavailable
+            from .llm_openai import transcribe as openai_transcribe
 
-            transcript = (
-                OpenAI(api_key=os.environ["OPENAI_API_KEY"])
-                .audio.transcriptions.create(
-                    model=os.getenv("OPENAI_STT_MODEL", "whisper-1"),
-                    file=(audio.filename or "recording.webm", raw_audio),
+            try:
+                transcript = openai_transcribe(
+                    raw_audio, filename=audio.filename or "recording.webm"
                 )
-                .text
-            )
+            except LLMUnavailable as exc:
+                raise RuntimeError("음성 인식에 실패했습니다. 텍스트로 입력해 주세요.") from exc
         _voice_service.transcribe(admin_password, transcript)
         return {
             "status": "transcript",
@@ -1475,7 +1496,7 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
     else:
         key = os.getenv("OPENAI_API_KEY", "")
         extractor = (
-            OpenAIExtractionAdapter(key, os.getenv("OPENAI_MODEL", "gpt-4o-mini")) if key else None
+            OpenAIExtractionAdapter(key) if key else None
         )
     try:
         result = InputAssistant(openai_key=key, extractor=extractor).preview(

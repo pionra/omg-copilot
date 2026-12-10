@@ -68,8 +68,10 @@ def test_normalization_requires_password_and_approval_updates_fixture_calendar(m
         assert approved.status_code == 200
         body = approved.json()
         assert body["status"] == "approved"
-        assert body["calendar_updated"] is True
-        assert body["calendar_read_back"]["id"] == event_id
+        # The fixture seam is not Google Calendar: never report a Calendar write.
+        assert body["calendar_updated"] is False
+        assert body["saved_in_app"] is True
+        assert body["fixture_read_back"]["id"] == event_id
         assert main_module._fixture_overrides[event_id]
         assert client.get(f"/board/events/{event_id}").json()["raw"] != before
 

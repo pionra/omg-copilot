@@ -33,12 +33,28 @@ def event_is_auto_classifiable(event: dict[str, Any]) -> bool:
 
 
 def raw_event_projection(event: dict[str, Any]) -> dict[str, Any]:
-    """Expose pre-cutoff events without inventing review, missing, or approval state."""
+    """Expose pre-cutoff events without inventing review, missing, or approval state.
+
+    The deterministic title parser still provides category, PM and the title
+    flag so the board can filter 중계/음향/송출 and show who owns the event.
+    """
+    from .parser import CalendarParser
+
+    try:
+        parsed = CalendarParser().parse({"raw": event})["normalized"]
+    except Exception:  # a malformed raw event must not break the board
+        parsed = {}
     return {
         "status": "정형화 전(원본)",
-        "category": None,
+        "title_status": parsed.get("status"),
+        "category": parsed.get("category"),
+        "pm": parsed.get("pm"),
+        "td": parsed.get("td", []),
+        "pay": parsed.get("pay", []),
         "missing": [],
+        "checks": [],
         "flags": [],
         "source": "calendar",
+        "review_status": "not_normalized",
         "raw": event,
     }

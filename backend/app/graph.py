@@ -120,19 +120,48 @@ def _orchestrator(state: GraphState) -> GraphState:
 
 def _parse(state: GraphState) -> GraphState:
     event = state.get("event", {})
-    parsed = state.get("parser", CalendarParser()).parse({"raw": event})
+    parsed: Any
+    if "parser" in state:
+        parsed = state["parser"].parse({"raw": event})
+    else:
+        from .agents.analysis import analyze_event
+
+        parsed = analyze_event(cast(dict[str, Any], event))
+    normalized = parsed["normalized"]
+    output: dict[str, Any] = {"decision": "parsed", "category": normalized.get("category")}
+    if normalized.get("review_status") is not None:
+        caught = [
+            check.get("detail") or check.get("reason")
+            for check in normalized.get("checks", [])
+            if isinstance(check, dict) and check.get("kind") == "caught_error"
+        ]
+        output.update(
+            {
+                "agent": "classify",
+                "source": normalized.get("source"),
+                "missing_count": len(normalized.get("missing", [])),
+                "checks": len(normalized.get("checks", [])),
+            }
+        )
+        if caught:
+            output["caught_error"] = "; ".join(str(item) for item in caught)[:500]
     _log(
         state,
         "collector_parser",
         {"event_id": _event_id(state), "fields": list(event)},
-        {"decision": "parsed", "category": parsed["normalized"].get("category")},
+        output,
     )
     return {**state, "parsed": parsed, "nodes": [*state.get("nodes", []), "collector_parser"]}
 
 
 def _review(state: GraphState) -> GraphState:
     parsed = state["parsed"]
-    result = review_event(cast(dict[str, Any], parsed))
+    precomputed = parsed["normalized"].get("review")
+    result = (
+        cast(dict[str, Any], precomputed)
+        if isinstance(precomputed, dict) and "checks" in precomputed
+        else review_event(cast(dict[str, Any], parsed))
+    )
     _log(
         state,
         "review_supplement",
