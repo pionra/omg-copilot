@@ -3,7 +3,8 @@ import { expect, test } from "@playwright/test";
 test("try page previews without Calendar write and rejects missing admin auth", async ({ page }) => {
   let previewCalls = 0;
   let calendarCalls = 0;
-  await page.route("**/api/try/preview", async route => { previewCalls += 1; await route.fulfill({ json: { calendar_write: false, source: "rules", evidence: { title: "원문" }, confidence: { title: 0.9 }, missing: ["장소"], normalized: { category: "중계" } } }); });
+  let previewUrl = "";
+  await page.route("**/api/try/preview", async route => { previewCalls += 1; previewUrl = route.request().url(); await route.fulfill({ json: { calendar_write: false, source: "rules", evidence: { title: "원문" }, confidence: { title: 0.9 }, missing: ["장소"], normalized: { category: "중계" } } }); });
   await page.route("**/api/try/calendar", async route => { calendarCalls += 1; await route.fulfill({ status: 403, json: { detail: "administrator authentication failed" } }); });
   await page.goto("/try");
   await page.getByRole("button", { name: "정형화 미리보기" }).click();
@@ -13,6 +14,8 @@ test("try page previews without Calendar write and rejects missing admin auth", 
   await expect(page.locator("p[role=alert]")).toContainText("administrator authentication failed");
   expect(previewCalls).toBe(1);
   expect(calendarCalls).toBe(1);
+  expect(new URL(previewUrl).origin).toBe(new URL(page.url()).origin);
+  expect(new URL(previewUrl).pathname).toBe("/api/try/preview");
 });
 
 test("try missing example displays four missing fields and location evidence", async ({ page }) => {

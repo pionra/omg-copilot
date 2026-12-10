@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
-const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
+// Keep browser requests same-origin so Next's /api rewrite handles CORS.
+// A public NEXT_PUBLIC_API_BASE_URL can point at the backend directly, which
+// makes JSON POSTs trigger a backend preflight before the rewrite is used.
+const apiUrl = (path: string) => `/api${path}`;
 
 type Preview = { normalized?: Record<string, unknown>; review?: Record<string, unknown>; missing?: unknown[]; evidence?: Record<string, unknown>; confidence?: Record<string, unknown>; source?: string; calendar_write?: boolean; raw?: Record<string, unknown>; checks?: unknown[] };
 type TryStatus = { event_id: string; inserted_at?: string; stages?: string[]; status?: string; source?: string; htmlLink?: string; mail_unnecessary_reason?: string | null };
@@ -24,10 +26,14 @@ export default function TryPage() {
   const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }));
   const previewEvent = async () => {
     setError(""); setMessage("");
-    const response = await fetch(apiUrl("/try/preview"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-    const payload = await response.json();
-    if (!response.ok) { setError(payload.detail ?? "미리보기에 실패했습니다."); return; }
-    setPreview(payload);
+    try {
+      const response = await fetch(apiUrl("/try/preview"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
+      const payload = await response.json();
+      if (!response.ok) { setError(payload.detail ?? "미리보기에 실패했습니다."); return; }
+      setPreview(payload);
+    } catch (reason) {
+      setError(reason instanceof Error ? `미리보기에 실패했습니다: ${reason.message}` : "미리보기에 실패했습니다.");
+    }
   };
   const addEvent = async () => {
     setError(""); setMessage("");

@@ -14,6 +14,7 @@ frontend: npm run build                PASS
 backend focused: 4 passed              PASS (event detail/board contract)
 Playwright full suite: 20 passed       PASS (E2E_PORT_BASE allocated by make check)
 Playwright regression: 1 passed        PASS (checks + structured evidence, console errors 0)
+Playwright live /try: POST 200       PASS (Next `/api` rewrite, preview cards rendered, console errors 0)
 ```
 
 ## 화면별 확인
@@ -21,7 +22,7 @@ Playwright regression: 1 passed        PASS (checks + structured evidence, conso
 - 보드: 로딩 중 `불러오는 중…`, 필터(중계·음향·송출·비업무), PM/분류 출처 표시, 0/0 중간 상태 숨김.
 - 새로 들어온 일정: 실제 동기화 목록만 표시하고 항목 클릭으로 상세 이동, 하단 전체 목록 숨김, 마지막 동기화 시각만 표시.
 - 이벤트 상세: 정형화 전 한 줄 타임라인 및 정형화 실행 입력, 정형화 결과 필드 카드·근거·신뢰도·JSON 토글, 한국어 단계 표시. 정형화 후 객체형 근거도 문자열로 안전하게 표시하고 빈 화면 없이 재진입 가능함. 보드 카드에는 확인 필요 사유·원문 근거를 표시함.
-- `/try`: 시작일·종료일 입력, 지정 예시 ② 원문, 필드 카드와 누락 목록, JSON 토글, 한국어 상태 문구.
+- `/try`: 시작일·종료일 입력, 지정 예시 ② 원문, 필드 카드와 누락 목록, JSON 토글, 한국어 상태 문구. 실제 서버에서 `NEXT_PUBLIC_API_BASE_URL`이 설정된 상태도 브라우저 요청을 same-origin `/api/try/preview`로 보내 Next rewrite를 통해 POST 200을 확인했다.
 - `/settlement`: 월 없는 진입을 `/settlement/2026-10`으로 리다이렉트하고 보드 첫 화면에 정산 버튼과 데모 비밀번호 안내를 제공.
 
 ## 캡처
@@ -34,3 +35,4 @@ Playwright regression: 1 passed        PASS (checks + structured evidence, conso
 - `settlement.png`: `/settlement` 월 없는 진입
 - `board-checks-after-fix.png`: 보드 확인 필요 사유·원문 근거 회귀 검수
 - `normalized-detail-after-fix.png`: 정형화 후 객체형 근거 렌더링 회귀 검수
+- `try-live-after-cors-fix.png`: 실제 서버·브라우저 `/try` 예시 ② POST 200 및 결과 카드
