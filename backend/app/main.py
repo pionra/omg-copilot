@@ -995,6 +995,24 @@ def read_board_events(
             continue
         start = raw.get("start", {})
         date = start.get("date", start.get("dateTime", "")) if isinstance(start, dict) else start
+        raw_checks = normalized.get("checks", [])
+        evidence_map = normalized.get("evidence", {})
+        checks: list[dict[str, object]] = []
+        if isinstance(raw_checks, list):
+            for item in raw_checks:
+                if not isinstance(item, dict):
+                    continue
+                check = dict(item)
+                field = check.get("field")
+                evidence = evidence_map.get(field) if isinstance(evidence_map, dict) else None
+                if isinstance(evidence, dict):
+                    check["evidence"] = evidence.get("evidence") or evidence.get("value")
+                elif evidence is not None:
+                    check["evidence"] = evidence
+                checks.append(check)
+        classification_source = normalized.get("source")
+        if classification_source not in {"gpt", "rules", "rules_fallback"}:
+            classification_source = "rules"
         events.append(
             {
                 "event_id": raw["id"],
@@ -1008,10 +1026,11 @@ def read_board_events(
                     "pay": normalized.get("pay", []),
                     "flags": normalized.get("flags", []),
                     "missing_count": len(normalized.get("missing", []) or []),
-                    "check_count": len(normalized.get("checks", []) or []),
+                    "check_count": len(checks),
+                    "checks": checks,
                     "review_status": normalized.get("review_status"),
                     "title_status": normalized.get("title_status", normalized.get("status")),
-                    "classification_source": normalized.get("source"),
+                    "classification_source": classification_source,
                 },
                 "source": {"event_id": raw["id"], "title": raw.get("summary", ""), "date": date},
             }

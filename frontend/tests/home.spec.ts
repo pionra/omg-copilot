@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 const events = [{ event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02", category: "중계", status: "확정", source: { event_id: "fixture-1", title: "대표 중계-추", date: "2025-01-02" }, summary: { pm: "추" } }];
 const detail = { source: { event_id: "fixture-1", title: "대표 중계-추", date: { date: "2025-01-02" }, location: "서울", description: "원문 설명" }, raw: { id: "fixture-1", summary: "대표 중계-추", location: "서울" }, normalized: { category: "중계", status: "확정", pm: "추", missing: [], flags: [] }, summary: { status: "확정", category: "중계", missing: [], flags: [] } };
 const detailWithStructuredMissing = { ...detail, source: { ...detail.source, event_id: "structured-missing", title: "디테이크미팅-추,배" }, summary: { status: "보완 요청", category: "중계", missing: [{ stage: "M3", item: "근무시간", owner: "추" }, { stage: "M4", item: "단가", owner: "배" }], flags: [] } };
+const normalizedDetail = { ...detail, source: { ...detail.source, event_id: "normalized", title: "정형화 일정" }, normalized: { category: "중계", status: "확정", pm: "추", venue: "서울", evidence: { venue: { value: "서울", evidence: "원문 위치", confidence: 0.9, source: "rules" } }, confidence: { venue: 0.9 }, missing: [], flags: [], checks: [] }, summary: { status: "확정", category: "중계", missing: [], checks: [], flags: [], classification_source: "rules" } };
+const boardWithChecks = { ...events[0], summary: { pm: "추", checks: [{ field: "venue", reason: "low_confidence", detail: "신뢰도 0.60", evidence: "원문 위치" }], classification_source: "rules" } };
 
 function boardRoute(page: import("@playwright/test").Page) {
   return page.route("**/board/events**", async route => {
@@ -69,5 +71,21 @@ test("keeps a direct not-found route from being replaced by an initial board loa
   await page.route("**/board/events/not-a-real-event", route => route.fulfill({ status: 404, json: { detail: "event not found", event_id: "not-a-real-event" } }));
   await page.goto("/events/not-a-real-event");
   await expect(page.locator(".notice[role=alert]")).toHaveText("이벤트를 찾을 수 없습니다: not-a-real-event");
+  expect(errors).toEqual([]);
+});
+
+test("renders structured evidence after normalization and board checks", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+  await page.route("**/board/events**", route => route.fulfill({ json: { status: "success", count: 1, total_count: 1, events: [{ ...boardWithChecks, event_id: "normalized", title: "정형화 일정" }] } }));
+  await page.route("**/board/events/normalized", route => route.fulfill({ json: normalizedDetail }));
+  await page.route("**/agent-runs?event_id=normalized", route => route.fulfill({ json: { runs: [] } }));
+  await page.goto("/");
+  await expect(page.getByText("확인 필요: venue · low_confidence · 신뢰도 0.60 · 원문 위치", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "../docs/review/d26-captures/board-checks-after-fix.png", fullPage: true });
+  await page.locator(".event-card").click();
+  await expect(page.getByRole("heading", { name: "정형화 일정" })).toBeVisible();
+  await expect(page.getByText("원문 위치", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "../docs/review/d26-captures/normalized-detail-after-fix.png", fullPage: true });
   expect(errors).toEqual([]);
 });

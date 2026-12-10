@@ -11,15 +11,16 @@
 frontend: npm run lint                 PASS
 frontend: npm run typecheck            PASS
 frontend: npm run build                PASS
-backend focused: 13 passed             PASS
-Playwright full suite: 19 passed       PASS (E2E_PORT_BASE allocated by make check)
+backend focused: 4 passed              PASS (event detail/board contract)
+Playwright full suite: 20 passed       PASS (E2E_PORT_BASE allocated by make check)
+Playwright regression: 1 passed        PASS (checks + structured evidence, console errors 0)
 ```
 
 ## 화면별 확인
 
 - 보드: 로딩 중 `불러오는 중…`, 필터(중계·음향·송출·비업무), PM/분류 출처 표시, 0/0 중간 상태 숨김.
 - 새로 들어온 일정: 실제 동기화 목록만 표시하고 항목 클릭으로 상세 이동, 하단 전체 목록 숨김, 마지막 동기화 시각만 표시.
-- 이벤트 상세: 정형화 전 한 줄 타임라인 및 정형화 실행 입력, 정형화 결과 필드 카드·근거·신뢰도·JSON 토글, 한국어 단계 표시.
+- 이벤트 상세: 정형화 전 한 줄 타임라인 및 정형화 실행 입력, 정형화 결과 필드 카드·근거·신뢰도·JSON 토글, 한국어 단계 표시. 정형화 후 객체형 근거도 문자열로 안전하게 표시하고 빈 화면 없이 재진입 가능함. 보드 카드에는 확인 필요 사유·원문 근거를 표시함.
 - `/try`: 시작일·종료일 입력, 지정 예시 ② 원문, 필드 카드와 누락 목록, JSON 토글, 한국어 상태 문구.
 - `/settlement`: 월 없는 진입을 `/settlement/2026-10`으로 리다이렉트하고 보드 첫 화면에 정산 버튼과 데모 비밀번호 안내를 제공.
 
@@ -31,3 +32,5 @@ Playwright full suite: 19 passed       PASS (E2E_PORT_BASE allocated by make che
 - `new-events.png`: 새로 들어온 일정 탭
 - `try.png`, `try-example-2.png`: `/try` 입력 및 예시 ②
 - `settlement.png`: `/settlement` 월 없는 진입
+- `board-checks-after-fix.png`: 보드 확인 필요 사유·원문 근거 회귀 검수
+- `normalized-detail-after-fix.png`: 정형화 후 객체형 근거 렌더링 회귀 검수

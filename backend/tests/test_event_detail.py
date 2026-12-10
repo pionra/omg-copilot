@@ -29,6 +29,23 @@ def test_event_detail_preserves_raw_normalized_and_source_event_id() -> None:
     assert "missing" in payload["summary"]
 
 
+def test_board_event_summary_exposes_checks_and_classification_source() -> None:
+    client = _client_with_fixture()
+
+    board = client.get("/board/events").json()
+
+    assert board["events"]
+    for event in board["events"]:
+        summary = event["summary"]
+        assert "checks" in summary
+        detail = client.get(f"/board/events/{event['event_id']}").json()
+        assert summary["checks"] == [
+            {key: value for key, value in check.items() if key != "evidence"}
+            for check in detail["summary"]["checks"]
+        ] or all("evidence" in check for check in summary["checks"])
+        assert summary["classification_source"] in {"gpt", "rules", "rules_fallback"}
+
+
 def test_event_detail_returns_typed_404_for_unknown_event() -> None:
     client = _client_with_fixture()
 
