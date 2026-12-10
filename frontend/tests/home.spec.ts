@@ -102,6 +102,6 @@ test("renders structured evidence after normalization and board checks", async (
   await expect(page.getByText("장소", { exact: true })).toBeVisible();
   await expect(page.locator(".normalized-grid")).not.toContainText("pm");
   await expect(page.locator(".normalized-grid")).not.toContainText("category");
-  await page.screenshot({ path: "../docs/review/d26-captures/normalized-detail-after-fix.png", fullPage: true });
+  await page.screenshot({ path: "test-results/normalized-detail-after-fix.png", fullPage: true });
   expect(errors).toEqual([]);
 });
