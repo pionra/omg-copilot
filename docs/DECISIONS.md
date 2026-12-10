@@ -204,7 +204,6 @@
 - check는 실제 원문 5건, 근거 검증, 실패 시 규칙 기반 대체, 숫자 가드, OpenRouter 전환을 `backend/tests/test_gpt_classify.py`와 `make check`로 독립 검수한다.
 - D-27은 분류 에이전트 패치 적용 범위만 다룬다. 운영 Calendar/Gmail·결제·회계 쓰기와 실제 배포는 수행하지 않으며, 배포는 사용자가 `omg-deploy`로 수행한다.
 - D-27 check 승인·master 병합 후에만 D-26을 시작한다. 공유 작업 폴더는 동시에 한 카드만 사용한다.
-
 ## D-27 분류 에이전트 GPT 전환 — 구현 세부 결정 (2026-12-10, Claude 구현)
 - LLM 공급자를 Gemini에서 OpenAI GPT로 바꾼다(Gemini 응답 불안정). 분류(classify)·입력 비서·정산 검토 에이전트가 `backend/app/llm_openai.py` 한 곳을 통해 호출하며 기본 모델은 `gpt-5.4-mini`, 음성 인식은 `gpt-4o-mini-transcribe`다. 키는 서버 `.env`의 `OPENAI_API_KEY`에만 둔다.
 - 분류 에이전트는 GPT 구조화 출력(strict JSON schema)으로 필드마다 값·근거 구절·신뢰도를 받는다. 지시문에는 SPEC 5장 표기 규칙과 정답 3건(산들·베리베리·10cm)을 넣는다.
@@ -214,3 +213,6 @@
 - 보드·상세·`/try`·그래프(동기화 후 메일)가 모두 `analyze_event`를 쓴다. 결과는 일정 내용+프롬프트 버전 해시로 캐시해 같은 버전에 GPT를 다시 부르지 않는다. 정형화 전 일정은 규칙 파서의 분류·PM만 보여주고 누락·메일은 만들지 않는다. "정형화 실행"한 일정은 앱에 정형화 결과를 저장하고 이후 정형화된 일정으로 보여준다(캘린더 원문은 바꾸지 않으며 `calendar_updated=false`).
 - 정산 금액 계산은 코드 그대로다. 정산 검토 에이전트는 GPT가 3~5줄 요약을 쓰고, 입력에 없는 숫자가 나오면 규칙 요약으로 대체한다.
 - (2026-12-10 추가) OpenRouter 크레딧도 쓸 수 있다. `OPENROUTER_API_KEY`가 있으면 그 키가 우선하고, 주소는 `https://openrouter.ai/api/v1`, 기본 모델은 `openai/gpt-5.4-mini`, 음성 인식은 OpenRouter STT(`openai/gpt-4o-transcribe`, base64 JSON)다. 추론 강도는 OpenRouter 형식(`reasoning.effort=low`)으로 보낸다.
+- 사용자는 D-27의 패치 선행 `git apply --check` 실패를 예외로 승인했다. 해당 패치는 pre-D27 기준으로 만들어졌고, 적용 전 master `ba208a2`에서 apply-check 통과가 확인되었으며, 최신 master 또는 이미 적용된 브랜치에서 `already exists`가 발생하는 것은 정상이다.
+- D-27의 최종 완료 기준은 (1) feature 브랜치에 `d04b528`와 `d7658d4` 두 패치 커밋이 존재함, (2) `make check` 통과, (3) `backend/tests/test_gpt_classify.py` 전체 통과 및 실제 snapshot 원문 5건 검증 커밋 `6ce47bc` 포함 여부다. 최신 master에서 패치 파일을 다시 `git apply --check`하는 항목은 완료 기준에서 제거한다.
+- 실제 OpenRouter 품질 평가는 D-27 check 범위에서 제외한다. 서버 배포 후 사용자가 서버 키로 `/try`에서 확인한다. 키 값과 실제 응답은 저장소·로그·카드에 기록하지 않는다.
