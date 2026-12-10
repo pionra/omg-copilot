@@ -19,6 +19,20 @@ test("try page previews without Calendar write and rejects missing admin auth", 
   expect(new URL(previewUrl).pathname).toBe("/api/try/preview");
 });
 
+test("try form keeps labels above fields and dates side by side on mobile", async ({ page }) => {
+  await page.goto("/try");
+  await expect(page.locator(".try-form")).toBeVisible();
+  await expect(page.locator(".try-date-row")).toHaveCount(1);
+  await expect(page.locator("#try-description")).toHaveCSS("min-height", "160px");
+  for (const label of ["제목", "시작일", "종료일", "위치", "설명"]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+});
+
 test("try missing example displays four missing fields and location evidence", async ({ page }) => {
   await page.route("**/api/try/preview", async route => {
     await route.fulfill({ json: {

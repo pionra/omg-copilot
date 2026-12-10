@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app.main import _sync_store, app
+from app.main import _event_timeline, _sync_store, app
 from app.sync import CALENDAR_ID, FixtureCalendarSource, SyncService
 
 
@@ -139,6 +139,27 @@ def test_detail_processing_records_include_runs_supplements_and_confirmation_que
 
     assert {"agent_runs", "supplement_requests", "confirmation_items", "timeline"} <= payload.keys()
     assert isinstance(payload["timeline"], list)
+
+
+def test_event_timeline_uses_recorded_agent_runs_and_record_timestamps() -> None:
+    runs = [
+        {"agent_name": "collector_parser", "trigger_type": "intake", "status": "success",
+         "started_at": "2026-12-10T09:01:00+00:00", "finished_at": "2026-12-10T09:02:00+00:00",
+         "output_summary": {"execution": "classification"}},
+        {"agent_name": "review_supplement", "trigger_type": "review", "status": "success",
+         "started_at": "2026-12-10T09:03:00+00:00", "finished_at": "2026-12-10T09:04:00+00:00",
+         "output_summary": {"execution": "review"}},
+    ]
+    result = _event_timeline(runs, [{"created_at": "2026-12-10T09:05:00+00:00"}], [], {})
+
+    assert [(item["key"], item["status"], item["at"]) for item in result[:4]] == [
+        ("sync", "completed", "2026-12-10T09:01:00+00:00"),
+        ("classification", "completed", "2026-12-10T09:02:00+00:00"),
+        ("review", "completed", "2026-12-10T09:04:00+00:00"),
+        ("supplement_mail", "completed", "2026-12-10T09:05:00+00:00"),
+    ]
+    assert result[4]["status"] == "pending"
+    assert result[4]["at"] is None
 
 
 def test_manual_supplement_uses_shared_body_and_absolute_mail_link(monkeypatch) -> None:

@@ -26,6 +26,37 @@ test("supplement links do not show the admin menu", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "주요 메뉴" })).toHaveCount(0);
 });
 
+test("about explains the D-28 safe-field and approval-queue policy", async ({ page }) => {
+  await page.goto("/about");
+  const policy = page.getByRole("heading", { name: "승인 정책과 확인 필요 큐" }).locator("..");
+  await expect(page.getByText("담당자 확인 → 안전 항목 자동 반영 / 금액·인원은 관리자 승인")).toBeVisible();
+  await expect(policy).toContainText("장소·날짜·메모");
+  await expect(policy).toContainText("관리자 승인 없이 자동 반영");
+  await expect(policy).toContainText("금액·인원");
+  await expect(policy).toContainText("확인 필요 큐");
+  await expect(policy).toContainText("운영 캘린더에는 쓰지 않습니다");
+});
+
+test("event detail maps recorded agents and renders stored UTC as KST", async ({ page }) => {
+  await page.route("**/api/board/events/e-detail", route => route.fulfill({ json: {
+    source: { event_id: "e-detail", title: "대표 일정", date: { date: "2026-12-10" }, end: { date: "2026-12-11" }, html_link: "https://calendar.google.test/event", location: "장소", description: "설명" },
+    raw: {}, normalized: { category: "중계", review_status: "reviewed", venue: "장소" },
+    summary: { status: "확정", title_status: "확정", review_status: "reviewed", missing: [], missing_count: 0, checks: [], flags: [], category: "중계", classification_source: "rules" },
+    agent_runs: [{ id: "run-1", agent_name: "collector_parser", trigger_type: "intake", status: "success", started_at: "2026-12-10T09:01:00Z", finished_at: "2026-12-10T09:02:00Z", input_summary: {}, output_summary: { execution: "classification", provider: "규칙" } }],
+    supplement_requests: [{ id: "request-1", stage: "supplement_request", status: "approved", missing_items: [], created_at: "2026-12-10T09:03:00Z" }],
+    confirmation_items: [],
+    timeline: [{ key: "classification", label: "분류", status: "completed", at: "2026-12-10T09:02:00Z" }],
+  } }));
+  await page.route("**/api/agent-runs?event_id=e-detail", route => route.fulfill({ json: { runs: [{ id: "run-1", agent_name: "collector_parser", trigger_type: "intake", status: "success", started_at: "2026-12-10T09:01:00Z", finished_at: "2026-12-10T09:02:00Z", input_summary: {}, output_summary: { execution: "classification", provider: "규칙" } }] } }));
+  await page.route("**/api/board/events/e-detail/supplements", route => route.fulfill({ json: { count: 0, items: [] } }));
+  await page.goto("/events/e-detail");
+  await expect(page.getByRole("heading", { name: "대표 일정" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("분류 에이전트");
+  await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("18:02");
+  await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("보완 요청");
+  await expect(page.getByRole("link", { name: "구글캘린더에서 열기" })).toBeVisible();
+});
+
 test("queue shows why an item waits and approves it with the admin password", async ({ page }) => {
   let status = "pending";
   let sentPassword = "";

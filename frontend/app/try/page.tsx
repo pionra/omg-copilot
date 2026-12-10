@@ -108,10 +108,9 @@ export default function TryPage() {
     return () => { active = false; window.clearInterval(timer); };
   }, [eventId]);
   return <main className="board-shell"><header className="board-header"><div className="board-heading"><p className="eyebrow">DEMO · INPUT</p><h1>일정 입력 테스트</h1><p className="subtitle">미리보기는 Calendar write 없이 classify → review를 실행합니다. 테스트 캘린더 추가는 관리자 인증 후에만 가능합니다.</p></div></header>
-    <section className="detail-card"><div className="assistant-link"><button className="secondary-button" onClick={() => setForm(missingExample)}>누락 일정 예시</button><button className="secondary-button" onClick={() => setForm(completeExample)}>완전한 자우림콘서트 원문</button></div>
+    <section className="detail-card try-form"><div className="assistant-link"><button className="secondary-button" onClick={() => setForm(missingExample)}>누락 일정 예시</button><button className="secondary-button" onClick={() => setForm(completeExample)}>완전한 자우림콘서트 원문</button></div>
       <label htmlFor="try-title">제목</label><input id="try-title" value={form.title} onChange={event => update("title", event.target.value)} />
-      <label htmlFor="try-date">시작일</label><input id="try-date" type="date" value={form.date} onChange={event => update("date", event.target.value)} />
-      <label htmlFor="try-end-date">종료일</label><input id="try-end-date" type="date" value={form.end_date} onChange={event => update("end_date", event.target.value)} />
+      <div className="try-date-row"><div><label htmlFor="try-date">시작일</label><input id="try-date" type="date" value={form.date} onChange={event => update("date", event.target.value)} /></div><div><label htmlFor="try-end-date">종료일</label><input id="try-end-date" type="date" value={form.end_date} onChange={event => update("end_date", event.target.value)} /></div></div>
       <label htmlFor="try-location">위치</label><input id="try-location" value={form.location} onChange={event => update("location", event.target.value)} />
       <label htmlFor="try-description">설명</label><textarea id="try-description" value={form.description} onChange={event => update("description", event.target.value)} />
       <div className="assistant-link"><button className="primary-button" onClick={() => void previewEvent()}>정형화 미리보기</button><button className="secondary-button" onClick={() => void addEvent()}>테스트 캘린더에 추가</button></div>

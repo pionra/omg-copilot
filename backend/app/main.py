@@ -1374,27 +1374,42 @@ def _event_timeline(
     confirmations: list[dict[str, Any]], normalized: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Project persisted records into the detail screen's lifecycle timeline."""
+    def run_for(*names: str) -> dict[str, Any] | None:
+        matches = [
+            run for run in runs
+            if run.get("agent_name") in names
+            or run.get("trigger_type") in names
+            or run.get("output_summary", {}).get("execution") in names
+        ]
+        return matches[-1] if matches else None
+
+    def run_state(run: dict[str, Any] | None, *, started_at: bool = False) -> tuple[str, str | None]:
+        if run is None:
+            return "pending", None
+        status = str(run.get("status") or "success")
+        at = run.get("started_at") if started_at else run.get("finished_at") or run.get("started_at")
+        return ("completed" if status == "success" else status), at
+
+    sync_run = runs[0] if runs else None
+    classification_run = run_for("classification", "collector_parser")
+    review_run = run_for("review", "review_supplement")
+    supplement = supplements[-1] if supplements else None
+    approval = confirmations[-1] if confirmations else None
     stages = [
-        ("동기화", "sync", bool(runs)),
-        ("분류", "classification", any(run.get("output_summary", {}).get("execution") == "classification" for run in runs)),
-        ("검수", "review", any(run.get("output_summary", {}).get("execution") == "review" for run in runs)),
-        ("보완 메일", "supplement_mail", bool(supplements)),
-        ("사람 승인", "human_approval", any(item.get("status") in {"approved", "written"} for item in confirmations) or bool(normalized.get("review_status") == "approved")),
-        ("캘린더 반영", "calendar_writeback", any(item.get("status") == "written" for item in confirmations)),
+        ("동기화", "sync", run_state(sync_run, started_at=True)),
+        ("분류", "classification", run_state(classification_run)),
+        ("검수", "review", run_state(review_run)),
+        ("보완 메일", "supplement_mail", ("completed", supplement.get("created_at")) if supplement else ("pending", None)),
+        ("사람 승인", "human_approval", ("completed", approval.get("approved_at") or approval.get("created_at")) if approval and approval.get("status") in {"approved", "written"} else ("pending", None)),
+        ("캘린더 반영", "calendar_writeback", ("completed", approval.get("approved_at") or approval.get("created_at")) if approval and approval.get("status") == "written" else ("pending", None)),
     ]
     result = []
-    for label, key, completed in stages:
-        related = [
-            record for record in runs
-            if record.get("output_summary", {}).get("execution") == key
-            or record.get("trigger_type") == key
-        ]
-        source = related[-1] if related else None
+    for label, key, (status, at) in stages:
         result.append({
             "key": key,
             "label": label,
-            "status": "completed" if completed else "pending",
-            "at": (source or {}).get("finished_at") or (source or {}).get("started_at"),
+            "status": status,
+            "at": at,
         })
     return result
 
