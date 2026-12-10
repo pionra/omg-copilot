@@ -2,6 +2,7 @@
 """GPT classification agent: evidence check, code totals, fallback and real originals."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,34 @@ def test_rules_read_real_originals_without_label_words() -> None:
     assert tencm["dolly"] == 1 and tencm["recording"] is True
     assert tencm["quote"] == 3000 and tencm["vat"] == 300
     assert tencm["checks"] == []  # cam6 == 규·상진·은재·상민·허민·대엽 (임민 = 달리)
+
+
+def test_five_snapshot_originals_preserve_count_and_evidence() -> None:
+    """Run five explicitly selected snapshot originals, not synthetic examples."""
+    originals = [
+        _event("산들콘서트"),
+        _event("베리베리콘서트"),
+        _event("10cm콘서트", "EFP 5"),
+        _event("JX콘서트중계"),
+        _event("펜타곤콘서트"),
+    ]
+
+    results = [classify_event(raw) for raw in originals]
+
+    assert len(originals) == 5
+    assert len(results) == len(originals)
+    for raw, result in zip(originals, results, strict=True):
+        raw_text = re.sub(
+            r"\s+",
+            "",
+            " ".join(str(raw.get(key, "")) for key in ("summary", "location", "description")),
+        )
+        normalized = result["normalized"]
+        assert result["source"] == "rules"
+        for item in normalized["evidence"].values():
+            fragments = [fragment for fragment in re.split(r"\n+", item["evidence"]) if fragment.strip()]
+            for fragment in fragments:
+                assert re.sub(r"\s+", "", fragment) in raw_text
 
 
 def test_camera_operator_mismatch_is_caught_and_missing_example_has_four_items() -> None:
