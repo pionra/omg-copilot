@@ -96,6 +96,9 @@ test("renders structured evidence after normalization and board checks", async (
   await page.locator(".event-card").click();
   await expect(page.getByRole("heading", { name: "정형화 일정" })).toBeVisible();
   await expect(page.getByText("원문 위치", { exact: true })).toBeVisible();
+  await expect(page.getByText("장소", { exact: true })).toBeVisible();
+  await expect(page.locator(".normalized-grid")).not.toContainText("pm");
+  await expect(page.locator(".normalized-grid")).not.toContainText("category");
   await page.screenshot({ path: "../docs/review/d26-captures/normalized-detail-after-fix.png", fullPage: true });
   expect(errors).toEqual([]);
 });

@@ -40,3 +40,14 @@ Live browser /try field cards: PASS (rules evidence strings, internal keys hidde
 - `normalized-detail-after-fix.png`: 정형화 후 객체형 근거 렌더링 회귀 검수
 - `try-live-after-cors-fix.png`: 실제 서버·브라우저 `/try` 예시 ② POST 200 및 결과 카드
 - `try-live-after-field-card-fix.png`: 실제 서버·브라우저 결과 카드의 사람이 읽는 근거·출처 및 내부 키 비노출
+- `normalized-detail-after-fix.png`: 정형화 후 상세의 SPEC 허용 필드 카드와 내부 키 비노출 회귀 캡처
+
+## 최신 수정 검증
+
+- 정형화 후 상세 카드 렌더링을 `SPEC_FIELD_LABELS` 허용 필드로 제한하고 사용자용 라벨을 표시함. `pm`, `category`, `prompt_version`, `caught_errors` 등 내부 키는 카드 보기에서 제외되며 JSON 보기에서만 확인할 수 있음.
+- `frontend/tests/home.spec.ts`에 정형화 상세의 `장소` 라벨과 내부 키 비노출 회귀 검증을 추가함.
+- `npm run lint` PASS, `npm run typecheck` PASS
+- focused Playwright `renders structured evidence after normalization and board checks`: 1 passed, console errors 0
+- `make check`: backend 191 passed, fixture 13 passed, Playwright 22 passed, lint/typecheck PASS
+- `git diff --check`: PASS
+- `backend/app/agents/classify.py` 변경 없음, 외부 운영 쓰기 0회

@@ -15,6 +15,15 @@ const DEMO_PASSWORD = process.env.NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD ?? proces
 const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
 const categories: { value: Category; label: string }[] = [{ value: "all", label: "전체" }, { value: "중계", label: "중계" }, { value: "음향", label: "음향" }, { value: "송출", label: "송출" }, { value: "비업무", label: "비업무" }];
 const activeStatuses = ["초안", "예정", "확정", "취소예정", "취소"];
+const SPEC_FIELD_LABELS: Record<string, string> = {
+  venue: "장소", setup_dates: "세팅일", setup_people: "세팅 인원",
+  rehearsal_dates: "리허설일", rehearsal_people: "리허설 인원", show_dates: "공연일",
+  show_day_people: "공연일별 내부 인원", camera_items: "카메라 장비",
+  camera_operators: "카메라맨 수", gimbal_operators: "짐벌 운용 인원", assistants: "보조 인력",
+  dolly: "달리", lenses: "렌즈", models: "장비 모델", vehicles: "차량", rental: "렌탈",
+  own_gear: "자사 장비", recording: "녹화(올빠라)", quote_manwon: "견적(만원)",
+  vat_manwon: "부가세(만원)", travel: "출국·귀국",
+};
 
 function eventIdFromPath() {
   const match = window.location.pathname.match(/^\/events\/(.+)$/);
@@ -171,7 +180,7 @@ function EventDetailView({ detail }: { detail: EventDetail }) {
     return `${startRaw}(${weekday(startRaw)}) ~ ${displayEndRaw.slice(5)}(${weekday(displayEndRaw)})`;
   };
   const date = formatDateRange(detail.source.date, detail.source.end);
-  const normalizedEntries = Object.entries(detail.normalized).filter(([key]) => !["evidence", "confidence", "flags", "missing", "checks", "review", "source", "review_status", "field_labels", "category", "status"].includes(key));
+  const normalizedEntries = Object.entries(detail.normalized).filter(([key]) => key in SPEC_FIELD_LABELS);
   const evidence = detail.normalized.evidence as Record<string, unknown> | undefined;
   const confidence = detail.normalized.confidence as Record<string, number> | undefined;
   const visibleRuns = logFilter === "all" ? runs : runs.filter(run => logFilter === "caught_error" ? Boolean(run.output_summary.caught_error) : run.status === logFilter);
@@ -186,7 +195,7 @@ function EventDetailView({ detail }: { detail: EventDetail }) {
     <section className="detail-card timeline-card"><h2>처리 타임라인 {!isRaw && <small>자동 새로고침 · 5초</small>}</h2>{isRaw ? <p>정형화 전 — 자동 처리 대상 아님</p> : <ol className="process-timeline">{timeline.map(([step, owner]) => { const done = completedNames.has(step) || (step === "동기화" && runs.length > 0); const run = runs.find(item => item.agent_name === step || item.trigger_type === step); return <li className={done ? "done" : ""} key={step}><span>{done ? "✓" : "·"}</span><strong>{step}</strong>{owner && <small>{owner}{done && run?.finished_at ? ` · ${new Date(run.finished_at).toLocaleTimeString("ko-KR")}` : ""}</small>}</li>; })}</ol>}</section>
     <div className="detail-grid"><section className="detail-card"><h2>원문</h2><dl><dt>제목</dt><dd>{detail.source.title}</dd><dt>날짜</dt><dd>{date}</dd><dt>위치</dt><dd>{detail.source.location || "(없음)"}</dd><dt>설명</dt><dd>{detail.source.description || "(없음)"}</dd></dl></section><section className="detail-card"><h2>상태·누락 요약</h2>{isRaw ? <p>정형화 전(원본) · 검수하지 않음</p> : <><p><span className={`badge status-${detail.summary.status}`}>{detail.summary.status}</span> <span className="badge category">{detail.summary.category}</span> <span className="badge">분류 출처 {detail.summary.classification_source ?? "rules"}</span></p><h3>누락 근거</h3>{detail.summary.missing.length ? <ul>{detail.summary.missing.map((item, index) => <li key={`${missingEntryLabel(item)}-${index}`}>{missingEntryLabel(item)}</li>)}</ul> : <p>누락 0 · 확정 가능</p>}<h3>확인 필요</h3>{detail.summary.checks?.length ? <ul>{detail.summary.checks.map((item, index) => <li key={index}>{checkEntryLabel(item)}</li>)}</ul> : <p>없음</p>}</>}</section></div>
     {isRaw && <section className="detail-card"><h2>정형화 결과</h2><p>아직 정형화하지 않았습니다</p><label htmlFor="detail-admin-password">관리자 비밀번호</label><input id="detail-admin-password" type="password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} placeholder="정형화 실행 시 필요" /><button type="button" className="primary-button" disabled={normalizing} onClick={() => void normalize()}>정형화 실행</button></section>}
-    {!isRaw && <section className="detail-card"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(detail.normalized, null, 2)}</pre> : <div className="normalized-grid">{normalizedEntries.map(([key, value]) => <button type="button" className={`field-card ${activeEvidence === key ? "active" : ""}`} key={key} onClick={() => setActiveEvidence(activeEvidence === key ? null : key)}><strong>{key}</strong><span>{typeof value === "object" ? JSON.stringify(value) : String(value ?? "(없음)")}</span><small>{evidenceLabel(evidence?.[key])}</small><em>{confidence?.[key] == null ? "확인 필요" : `신뢰도 ${confidence[key]}`}</em>{key.includes("ratio") || key.includes("total") ? <b>코드 계산</b> : null}</button>)}</div>}</section>}
+    {!isRaw && <section className="detail-card"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(detail.normalized, null, 2)}</pre> : <div className="normalized-grid">{normalizedEntries.map(([key, value]) => <button type="button" className={`field-card ${activeEvidence === key ? "active" : ""}`} key={key} onClick={() => setActiveEvidence(activeEvidence === key ? null : key)}><strong>{SPEC_FIELD_LABELS[key]}</strong><span>{typeof value === "object" ? JSON.stringify(value) : String(value ?? "(없음)")}</span><small>{evidenceLabel(evidence?.[key])}</small><em>{confidence?.[key] == null ? "확인 필요" : `신뢰도 ${confidence[key]}`}</em>{key.includes("ratio") || key.includes("total") ? <b>코드 계산</b> : null}</button>)}</div>}</section>}
     <section className="detail-card" aria-label="에이전트 처리 로그"><div className="section-heading"><h2>에이전트 처리 로그</h2><select aria-label="로그 필터" value={logFilter} onChange={event => setLogFilter(event.target.value)}><option value="all">전체</option><option value="success">success</option><option value="caught_error">caught_error</option></select></div>{visibleRuns.length ? <ol>{visibleRuns.map(run => <li key={run.id}><strong>{run.agent_name}</strong> · {run.status} · {run.trigger_type} · {run.started_at ?? "시간 없음"}<br /><small>{JSON.stringify(run.output_summary)}</small></li>)}</ol> : <p>이 이벤트의 처리 로그가 없습니다.</p>}</section>
   </section>;
 }
