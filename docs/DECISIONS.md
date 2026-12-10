@@ -189,4 +189,11 @@
 - `/try/calendar/{event_id}/status`는 메모리 `_try_records`가 아닌 영속 DB의 동기화·classify·review·메일 기록으로 단계를 판정한다. 각 단계에 실제 시각을 포함하며, 메일이 불필요한 경우 그 사유를 표시한다. 서버 재시작 후에도 상태가 유지되어야 한다.
 - 화면은 실제 상태를 5초마다 조회하고 현재 단계 하나만 표시한다. 상단 상태와 하단 단계는 같은 서버 상태를 사용한다.
 - fake 캘린더 어댑터로 insert 호출·실패 응답·단계 판정을 검증한다. check는 실제 서버 또는 지정 테스트 캘린더에서 Google Calendar API read-back으로 삽입된 이벤트 존재를 확인한다.
+
+## D-25 보완 요청 메일 링크·배포 타이머 보강 — 확정 (2026-12-09, 사용자 Pion 지시)
+- 보완 요청 메일은 일정 ID가 아니라 `create_link(event, stage)`가 발급한 토큰을 `{MAIL_LINK_BASE_URL}/supplement/{token}`에 넣는다. 같은 일정·같은 버전·같은 단계에는 유효한 링크를 재사용한다.
+- 공개 메일 링크의 `MAIL_LINK_BASE_URL`은 `https://omg.pionra.work`이며, 비어 있으면 발송하지 않고 `caught_error`를 기록해 관리자에게 알린다. `.env.example`에 이 설정과 운영 주의사항을 설명한다.
+- 기존 일정 ID 링크는 범위 안 일정에 한해 새 토큰 발급 후 토큰 URL로 리다이렉트한다. 만료는 410, 없는 링크는 404로 사람이 읽을 수 있게 안내한다.
+- `omg-reset-demo`는 `OMG_CLASSIFY_SINCE` 이후 일정의 유효한 `SupplementLink`를 삭제하지 않는다. `update-live.sh`는 `omg-ops-briefing.timer`를 멱등 설치하고 서비스 ExecStart는 `/bin/bash /home/ubuntu/omg-live/deploy/linux/run-ops-briefing.sh`로 고정한다.
+- D-25 검수는 fake 메일과 실제 링크 GET/E2E 흐름을 확인하되, 메일은 fake 또는 `TEST_EMAIL_ALLOWLIST`, 캘린더는 지정 테스트 캘린더만 사용한다. 운영 Calendar/Gmail·지급·회계 쓰기는 금지한다.
 - `calendar_write`, `status`, `완료` 등 외부 호출 결과 없이 성공을 고정 반환하는 경로를 전체 점검하고, 발견 시 수정한다. 실제 운영 캘린더·메일 쓰기와 결제·회계 API 호출은 금지한다.
