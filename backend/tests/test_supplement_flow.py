@@ -50,6 +50,12 @@ def test_submission_splits_immediate_fields_and_confirmation_fields() -> None:
     }
     assert {item["policy"] for item in proposal["items"]} == {"immediate", "confirmation"}
     assert proposal["approval_route"] == "manual"
+    by_field = {item["field"]: item for item in proposal["items"]}
+    assert by_field["location"]["before"] == ""
+    assert by_field["location"]["after"] == "올림픽홀"
+    assert by_field["performance_date"]["after"] == "12/25"
+    assert by_field["camera"]["after"] == "미반영 후보: 4대"
+    assert by_field["quote"]["after"] == "미반영 후보: 2500"
 
 
 def test_dates_are_persisted_values_and_notes_are_separate() -> None:

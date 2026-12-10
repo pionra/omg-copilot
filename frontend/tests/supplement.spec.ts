@@ -46,3 +46,31 @@ test("supplement page uses the connected backend rewrite", async ({ page }) => {
   await expect(page.getByText("캘린더에 반영했습니다")).toBeVisible();
   expect(consoleErrors).toEqual([]);
 });
+
+test("mixed supplement preview shows field-level persisted and queued candidates", async ({ page }) => {
+  const sync = await page.request.post("/api/sync", { data: { mode: "fixture" } });
+  expect(sync.ok()).toBeTruthy();
+  const snapshot = await (await page.request.get("/api/sync/snapshot")).json();
+  const eventId = snapshot.events[1].id as string;
+  const linkResponse = await page.request.post("/api/supplement/links", {
+    data: { event_id: eventId, stage: "operations", admin_password: process.env.ADMIN_PASSWORD || "ops-secret" },
+  });
+  expect(linkResponse.status()).toBe(201);
+  const { token } = await linkResponse.json();
+  const consoleErrors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
+  await page.goto(`/supplement/${token}`);
+  await page.getByLabel("보완 내용").fill("장소: 올림픽홀\n공연일: 12/25\n카메라: 4대\n견적: 2500");
+  await page.getByRole("button", { name: "파싱 미리보기" }).click();
+  const preview = page.getByRole("region", { name: "파싱 미리보기" });
+  await expect(preview).toContainText("변경 후: 올림픽홀");
+  await expect(preview).toContainText("변경 후: 12/25");
+  await expect(preview).toContainText("변경 후: 미반영 후보: 4대");
+  await expect(preview).toContainText("변경 후: 미반영 후보: 2500");
+  await page.getByRole("button", { name: "승인" }).click();
+  await expect(page.getByText("관리자 확인 후 캘린더에 반영됩니다")).toBeVisible();
+  const persisted = await (await page.request.get(`/api/supplement/${token}`)).json();
+  expect(persisted.items.map((item: { field: string }) => item.field)).toEqual(["camera", "quote"]);
+  expect(persisted.change_proposal.description).toContain("올림픽홀");
+  expect(consoleErrors).toEqual([]);
+});

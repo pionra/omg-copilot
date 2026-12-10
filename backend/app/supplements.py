@@ -130,6 +130,13 @@ def build_change_proposal(
         suffix = "\n".join(description_lines)
         after["description"] = f"{existing}\n{suffix}".strip() if existing else suffix
 
+    def description_label(description: str, label: str) -> str:
+        for line in description.splitlines():
+            match = re.match(rf"^\s*{re.escape(label)}\s*:\s*(.+?)\s*$", line)
+            if match:
+                return match.group(1)
+        return ""
+
     # Build a human-readable, item-level policy projection.  Venue and dates
     # are safe after the submitter confirms; equipment and amounts stay queued.
     items: list[dict[str, Any]] = []
@@ -149,12 +156,28 @@ def build_change_proposal(
         if not isinstance(value, str) or not value.strip():
             continue
         confirmation = key in {"camera", "quote"}
+        if key == "location":
+            before_value = next(
+                (line.strip() for line in before["description"].splitlines() if line.strip()),
+                "",
+            )
+            after_value = value.strip()
+        elif key in {"setup_date", "performance_date"}:
+            label = labels_for_items[key]
+            before_value = description_label(before["description"], label)
+            after_value = value.strip()
+        elif confirmation:
+            before_value = description_label(before["description"], labels_for_items[key])
+            after_value = f"미반영 후보: {value.strip()}"
+        else:
+            before_value = before["description"]
+            after_value = after["description"]
         items.append({
             "field": key,
             "item": labels_for_items[key],
             "value": value.strip(),
-            "before": before["location"] if key == "location" else before["description"],
-            "after": after["location"] if key == "location" else after["description"],
+            "before": before_value,
+            "after": after_value,
             "policy": "confirmation" if confirmation else "immediate",
             "immediate": not confirmation,
             "requires_confirmation": confirmation,
@@ -166,7 +189,7 @@ def build_change_proposal(
             "item": "견적",
             "value": ", ".join(f"{name} {amount}만원" for name, _, amount in money_people),
             "before": before["location"],
-            "after": after["location"],
+            "after": f"미반영 후보: {', '.join(f'{name} {amount}만원' for name, _, amount in money_people)}",
             "policy": "confirmation",
             "immediate": False,
             "requires_confirmation": True,
