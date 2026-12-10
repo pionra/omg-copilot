@@ -57,3 +57,11 @@ h1 { margin: 0; font-size: clamp(2rem, 5vw, 3.4rem); letter-spacing: -.05em; }
 .queue-actions .approve { background: #4059c4; color: white; border-color: #4059c4; font-weight: 700; }
 .queue-actions .reject { color: #a02b42; border-color: #f3b9c5; }
 @media (max-width: 600px) { .queue-auth, .diff-row, .queue-actions { grid-template-columns: 1fr; } }
+.ops-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: .7rem; margin-top: .8rem; }
+.ops-stat { display: grid; gap: .2rem; background: #f7f8fb; border-radius: 12px; padding: .8rem .95rem; min-width: 0; }
+.ops-stat span { color: #68758b; font-size: .85rem; font-weight: 650; }
+.ops-stat strong { font-size: 1.35rem; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.ops-stat small { color: #8a95a8; font-size: .75rem; }
+.ops-priority { margin: .9rem 0 0; font-weight: 650; }
+.ops-auth { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: .6rem; }
+.ops-auth input { border: 1px solid #d5dbe7; border-radius: 9px; padding: .5rem .7rem; font: inherit; }

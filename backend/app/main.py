@@ -1614,7 +1614,7 @@ def create_ops_run(payload: OpsRunRequest, request: Request) -> dict[str, object
             or recovered
             or delivery.outcome != "sent"
             or data["caught_error_count_24h"] > 0
-            or data["gemini_failure_rate"] > 0.5
+            or data["llm_failure_rate"] > 0.5
         )
         finished = datetime.now(UTC)
         run = OpsRun(

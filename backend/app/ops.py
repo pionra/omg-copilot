@@ -96,6 +96,8 @@ def summary(
         "confirmation_queue_count": confirmation_count,
         "caught_error_count_24h": len(errors),
         "last_synced_at": last_synced_at,
+        "llm_failure_rate": rate,
+        # Kept for older readers (Hermes ops profile); the agents now use GPT.
         "gemini_failure_rate": rate,
         "priority": priority,
         "priority_counts": counts,

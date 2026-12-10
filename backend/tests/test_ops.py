@@ -18,6 +18,7 @@ def test_ops_summary_requires_admin_password(monkeypatch):
         "confirmation_queue_count",
         "caught_error_count_24h",
         "last_synced_at",
+        "llm_failure_rate",
         "gemini_failure_rate",
         "priority",
     } <= response.json().keys()
