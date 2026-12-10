@@ -47,8 +47,9 @@ def people_email_map(path: str = "fixtures/master/people.json") -> dict[str, str
     return result
 
 
-def supplement_link(token: str) -> str:
-    base = os.getenv("MAIL_LINK_BASE_URL", "").strip().rstrip("/")
+def supplement_link(token: str, *, base_url: str | None = None) -> str:
+    configured = base_url if base_url is not None else os.getenv("MAIL_LINK_BASE_URL", "")
+    base = configured.strip().rstrip("/")
     if not base:
         raise ValueError("MAIL_LINK_BASE_URL is required to build supplement links")
     encoded = quote(token, safe="")
@@ -57,7 +58,7 @@ def supplement_link(token: str) -> str:
 
 def supplement_body(
     *, event_title: str, start_date: str, missing: Sequence[dict[str, Any]],
-    token: str
+    token: str, link_base_url: str | None = None
 ) -> str:
     stage_labels = {
         "intake": "1단계(작성자·PM)",
@@ -80,7 +81,7 @@ def supplement_body(
         "장소·날짜는 담당자 확인 후 즉시 반영하고, "
         "카메라·견적은 관리자 확인 필요 큐에서 검토합니다.",
         "",
-        f"보완 입력 링크: {supplement_link(token)}",
+        f"보완 입력 링크: {supplement_link(token, base_url=link_base_url)}",
     ])
     return "\n".join(lines)
 

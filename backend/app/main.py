@@ -41,6 +41,8 @@ from .mail import (
     gmail_adapter_from_environment,
     mask_email,
     people_email_map,
+    supplement_body,
+    supplement_link,
 )
 from .migrations import upgrade
 from .models import (
@@ -1292,6 +1294,51 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
         else analyze_event(raw)
     )
     normalized = parsed["normalized"]
+    with SessionLocal() as session:
+        runs = session.scalars(
+            select(AgentRun).where(AgentRun.calendar_event_id == event_id)
+            .order_by(AgentRun.started_at, AgentRun.created_at)
+        ).all()
+        calendar_event = session.scalar(
+            select(CalendarEvent).where(CalendarEvent.google_event_id == event_id)
+        )
+        event_db_id = calendar_event.id if calendar_event else event_id
+        requests = session.scalars(
+            select(SupplementRequest).where(SupplementRequest.calendar_event_id == event_db_id)
+            .order_by(SupplementRequest.created_at, SupplementRequest.id)
+        ).all()
+        confirmations = session.scalars(
+            select(ConfirmationQueueItem).where(
+                ConfirmationQueueItem.calendar_event_id == event_db_id
+            ).order_by(ConfirmationQueueItem.created_at, ConfirmationQueueItem.id)
+        ).all()
+        processing_runs = [project_agent_run(run) for run in runs]
+        supplement_records = [
+            {
+                "id": request.id,
+                "stage": request.stage,
+                "status": request.status,
+                "missing_items": request.missing_items or [],
+                "created_at": request.created_at.isoformat() if request.created_at else None,
+                "response_at": request.response_at.isoformat() if request.response_at else None,
+                "approved_at": request.approved_at.isoformat() if request.approved_at else None,
+            }
+            for request in requests
+        ]
+        confirmation_records = [
+            {
+                "id": item.id,
+                "status": item.status,
+                "reason": item.reason,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+                "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+                "approved_by": item.approved_by,
+            }
+            for item in confirmations
+        ]
+        timeline = _event_timeline(
+            processing_runs, supplement_records, confirmation_records, normalized
+        )
     return {
         "source": {
             "event_id": event_id,
@@ -1315,7 +1362,41 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
             "flags": normalized.get("flags", []),
             "classification_source": normalized.get("source"),
         },
+        "agent_runs": processing_runs,
+        "supplement_requests": supplement_records,
+        "confirmation_items": confirmation_records,
+        "timeline": timeline,
     }
+
+
+def _event_timeline(
+    runs: list[dict[str, Any]], supplements: list[dict[str, Any]],
+    confirmations: list[dict[str, Any]], normalized: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Project persisted records into the detail screen's lifecycle timeline."""
+    stages = [
+        ("동기화", "sync", bool(runs)),
+        ("분류", "classification", any(run.get("output_summary", {}).get("execution") == "classification" for run in runs)),
+        ("검수", "review", any(run.get("output_summary", {}).get("execution") == "review" for run in runs)),
+        ("보완 메일", "supplement_mail", bool(supplements)),
+        ("사람 승인", "human_approval", any(item.get("status") in {"approved", "written"} for item in confirmations) or bool(normalized.get("review_status") == "approved")),
+        ("캘린더 반영", "calendar_writeback", any(item.get("status") == "written" for item in confirmations)),
+    ]
+    result = []
+    for label, key, completed in stages:
+        related = [
+            record for record in runs
+            if record.get("output_summary", {}).get("execution") == key
+            or record.get("trigger_type") == key
+        ]
+        source = related[-1] if related else None
+        result.append({
+            "key": key,
+            "label": label,
+            "status": "completed" if completed else "pending",
+            "at": (source or {}).get("finished_at") or (source or {}).get("started_at"),
+        })
+    return result
 
 
 def _event_not_found(event_id: str) -> JSONResponse:
@@ -1438,10 +1519,18 @@ def send_event_supplement_request(event_id: str, payload: NormalizationRequest) 
     with SessionLocal.begin() as session:
         link = create_link(raw, "intake", db_session=session)
         request = session.get(SupplementRequest, link["request_id"])
+        link_base_url = os.getenv("MAIL_LINK_BASE_URL", "").strip().rstrip("/") or "http://localhost:3000"
+        body = supplement_body(
+            event_title=str(raw.get("summary", "(제목 없음)")),
+            start_date=str((raw.get("start") or {}).get("dateTime") or (raw.get("start") or {}).get("date") or "확인 필요"),
+            missing=[item for item in analyzed.get("missing", []) if isinstance(item, dict)],
+            token=str(link["token"]),
+            link_base_url=link_base_url,
+        )
         result = _runtime_mail_service.send(
             session=session,
             subject=f"보완 요청: {raw.get('summary', '(제목 없음)')}",
-            body=f"누락 항목: {analyzed.get('missing', [])}\n보완 링크: /supplement/{link['token']}",
+            body=body,
             candidates=_mail_candidates(raw),
             supplement_request_id=request.id if request else None,
             calendar_event_id=event_id,
@@ -1450,7 +1539,9 @@ def send_event_supplement_request(event_id: str, payload: NormalizationRequest) 
             "status": result.outcome.value, "event_id": event_id,
             "request_id": request.id if request else None,
             "delivery_id": result.delivery_id, "recipient": mask_email(result.recipient),
-            "link": f"/supplement/{link['token']}",
+            "link": supplement_link(str(link["token"]), base_url=link_base_url),
+            "body": body,
+            "mail_payload": fake_mail_payload(result.provider_message_id),
         }
 
 

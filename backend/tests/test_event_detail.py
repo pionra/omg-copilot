@@ -129,3 +129,37 @@ def test_supplement_history_masks_recipient_and_requires_admin_to_send(monkeypat
     assert history.json()["count"] >= 1
     assert "@" in history.json()["items"][0]["recipient"]
     assert "token" not in history.json()["items"][0]["recipient"]
+
+
+def test_detail_processing_records_include_runs_supplements_and_confirmation_queue() -> None:
+    client = _client_with_fixture()
+    event_id = client.get("/board/events").json()["events"][0]["event_id"]
+
+    payload = client.get(f"/board/events/{event_id}").json()
+
+    assert {"agent_runs", "supplement_requests", "confirmation_items", "timeline"} <= payload.keys()
+    assert isinstance(payload["timeline"], list)
+
+
+def test_manual_supplement_uses_shared_body_and_absolute_mail_link(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-admin")
+    monkeypatch.setenv("MAIL_LINK_BASE_URL", "https://app.example.test")
+    monkeypatch.setenv(
+        "TEST_EMAIL_ALLOWLIST",
+        "gwang@example.test,chu@example.test,gyu@example.test,jjeon@example.test,"
+        "jonggyeong@example.test,seongyeom@example.test,sangjin@example.test,hyeongdal@example.test",
+    )
+    client = _client_with_fixture()
+    event_id = client.get("/board/events").json()["events"][0]["event_id"]
+
+    response = client.post(
+        f"/board/events/{event_id}/supplement-request",
+        json={"admin_password": "test-admin"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["link"].startswith("https://app.example.test/supplement/")
+    payload = response.json()["mail_payload"]
+    assert payload is None or response.json()["body"] == payload["body"]
+    assert "../" not in response.json()["body"]
+    assert "['" not in response.json()["body"]
