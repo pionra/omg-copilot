@@ -47,6 +47,7 @@ export default function QueuePage() {
   const [scope, setScope] = useState<"pending" | "all">("pending");
   const [items, setItems] = useState<QueueItem[]>([]);
   const [password, setPassword] = useState("");
+  const [authenticated, setAuthenticated] = useState(false);
   const [approver, setApprover] = useState("관리자");
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -73,6 +74,7 @@ export default function QueuePage() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(response.status === 403 ? "관리자 비밀번호가 올바르지 않습니다." : payload.detail ?? "승인에 실패했습니다.");
       if (payload.status !== "written") throw new Error(`캘린더 반영에 실패했습니다: ${payload.error ?? payload.status}`);
+      setAuthenticated(true);
       setMessage(`승인했습니다. 캘린더에 반영됨 (버전 v${payload.version_number}).`);
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "승인에 실패했습니다."); }
@@ -88,6 +90,7 @@ export default function QueuePage() {
       const response = await fetch(`${API_BASE}/confirmation-queue/${encodeURIComponent(item.id)}/decision`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ admin_password: password, decision: "rejected", reason, decided_by: approver || "관리자" }) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(response.status === 403 ? "관리자 비밀번호가 올바르지 않습니다." : payload.detail ?? "반려에 실패했습니다.");
+      setAuthenticated(true);
       setMessage("반려했습니다. 캘린더는 바뀌지 않습니다.");
       await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "반려에 실패했습니다."); }
@@ -99,7 +102,7 @@ export default function QueuePage() {
     <h1>확인 필요</h1>
     <p className="subtitle">금액·인원이 바뀌는 변경안만 여기서 관리자가 승인합니다. 장소·날짜 같은 나머지 보완은 담당자 확인 후 자동으로 반영되고, 기록은 &lsquo;전체 기록&rsquo;에서 볼 수 있습니다.</p>
     <section className="queue-auth" aria-label="관리자 확인">
-      <div><label htmlFor="queue-password">관리자 비밀번호 (정산 비밀번호 아님)</label><input id="queue-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></div>
+      <div><label htmlFor="queue-password">관리자 비밀번호 (정산 비밀번호 아님)</label><input id="queue-password" type="password" autoComplete="current-password" value={password} onChange={event => { setPassword(event.target.value); setAuthenticated(false); }} /></div>
       <div><label htmlFor="queue-approver">확인자 이름</label><input id="queue-approver" value={approver} onChange={event => setApprover(event.target.value)} /></div>
     </section>
     <div className="queue-filter" role="group" aria-label="목록 범위">
@@ -113,10 +116,10 @@ export default function QueuePage() {
     {items.map(item => {
       const actionable = item.status === "pending" || item.status === "write_failed";
       const plan = Object.entries(item.change_plan ?? {});
-      const reveal = password.length > 0;
-      return <article className="queue-item" key={item.id} aria-label={`변경안 ${item.event_title ?? item.event_id}`}>
+      const reveal = authenticated;
+      return <article className="queue-item" key={item.id} aria-label={`변경안 ${displayText(item.event_title ?? item.event_id, undefined, reveal)}`}>
         <header>
-          <h2>{item.event_title ?? item.event_id}</h2>
+          <h2>{displayText(item.event_title ?? item.event_id, undefined, reveal)}</h2>
           <div className="queue-meta">
             <span className={`badge ${item.status === "written" ? "status-확정" : item.status === "rejected" ? "status-취소" : "status-예정"}`}>{STATUS_LABELS[item.status] ?? item.status}</span>
             <span>{item.source ?? "변경안"}</span>

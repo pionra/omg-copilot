@@ -39,7 +39,7 @@ test("about explains the D-28 safe-field and approval-queue policy", async ({ pa
 
 test("event detail maps recorded agents and renders stored UTC as KST", async ({ page }) => {
   await page.route("**/api/board/events/e-detail", route => route.fulfill({ json: {
-    source: { event_id: "e-detail", title: "대표 일정", date: { date: "2026-12-10" }, end: { date: "2026-12-11" }, html_link: "https://calendar.google.test/event", location: "장소", description: "설명" },
+    source: { event_id: "e-detail", title: "대표 일정(70)", date: { date: "2026-12-10" }, end: { date: "2026-12-11" }, html_link: "https://calendar.google.test/event", location: "장소", description: "설명" },
     raw: {}, normalized: { category: "중계", review_status: "reviewed", venue: "장소" },
     summary: { status: "확정", title_status: "확정", review_status: "reviewed", missing: [], missing_count: 0, checks: [], flags: [], category: "중계", classification_source: "rules" },
     agent_runs: [{ id: "run-1", agent_name: "collector_parser", trigger_type: "intake", status: "success", started_at: "2026-12-10T09:01:00Z", finished_at: "2026-12-10T09:02:00Z", input_summary: {}, output_summary: { execution: "classification", provider: "규칙" } }],
@@ -50,7 +50,7 @@ test("event detail maps recorded agents and renders stored UTC as KST", async ({
   await page.route("**/api/agent-runs?event_id=e-detail", route => route.fulfill({ json: { runs: [{ id: "run-1", agent_name: "collector_parser", trigger_type: "intake", status: "success", started_at: "2026-12-10T09:01:00Z", finished_at: "2026-12-10T09:02:00Z", input_summary: {}, output_summary: { execution: "classification", provider: "규칙" } }] } }));
   await page.route("**/api/board/events/e-detail/supplements", route => route.fulfill({ json: { count: 0, items: [] } }));
   await page.goto("/events/e-detail");
-  await expect(page.getByRole("heading", { name: "대표 일정" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "대표 일정(●●)" })).toBeVisible();
   await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("분류 에이전트");
   await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("18:02");
   await expect(page.getByRole("region", { name: "이벤트 상세" })).toContainText("보완 요청");
@@ -61,23 +61,33 @@ test("queue shows why an item waits and approves it with the admin password", as
   let status = "pending";
   let sentPassword = "";
   await page.route("**/api/confirmation-queue?scope=*", route => route.fulfill({ json: { status: "success", count: 1, items: status === "pending" ? [{
-    id: "q-1", event_id: "e-1", event_title: "크리스마스콘서트-추", event_start: "2026-12-23T00:00:00", status, reason: "보완 입력 승인 대기", source: "보완 링크",
+    id: "q-1", event_id: "e-1", event_title: "크리스마스콘서트-추(70)", event_start: "2026-12-23T00:00:00", status, reason: "보완 입력 승인 대기", source: "보완 링크",
     approval_route: "manual", approval_reasons: ["위치 칸(인원·금액) 변경"], input_original: "소연 30만",
     change_plan: { location: { before: "추(TD)", after: "소연(30)" } }, inputter: "보완 입력자", created_at: "2026-12-10T02:00:00+00:00",
   }] : [] } }));
   await page.route("**/api/confirmation-queue/q-1/approve", async route => {
     sentPassword = JSON.parse(route.request().postData() ?? "{}").admin_password;
+    if (sentPassword !== "admin-secret") {
+      await route.fulfill({ status: 403, json: { detail: "관리자 비밀번호가 올바르지 않습니다." } });
+      return;
+    }
     status = "written";
     await route.fulfill({ json: { status: "written", queue_id: "q-1", version_number: 3 } });
   });
   await page.goto("/queue");
   await expect(page.getByRole("heading", { name: "확인 필요" })).toBeVisible();
   await expect(page.getByText("위치 칸(인원·금액) 변경")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "크리스마스콘서트-추(●●)" })).toBeVisible();
   await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(●●)");
   await page.getByRole("button", { name: "승인하고 캘린더 반영" }).click();
   await expect(page.locator(".notice.error")).toContainText("관리자 비밀번호를 먼저 입력하세요");
+  await page.getByLabel("관리자 비밀번호").fill("wrong");
+  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(●●)");
+  await page.getByRole("button", { name: "승인하고 캘린더 반영" }).click();
+  await expect(page.locator(".notice.error")).toContainText("올바르지 않습니다");
+  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(●●)");
   await page.getByLabel("관리자 비밀번호").fill("admin-secret");
-  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(30)");
+  await expect(page.getByLabel("위치 칸 변경 후")).toHaveText("소연(●●)");
   await page.getByRole("button", { name: "승인하고 캘린더 반영" }).click();
   await expect(page.locator(".notice.success")).toContainText("버전 v3");
   expect(sentPassword).toBe("admin-secret");
