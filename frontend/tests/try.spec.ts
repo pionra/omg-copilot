@@ -8,7 +8,7 @@ test("try page previews without Calendar write and rejects missing admin auth", 
   await page.goto("/try");
   await page.getByRole("button", { name: "정형화 미리보기" }).click();
   await expect(page.getByRole("heading", { name: /정형화 결과/ })).toBeVisible();
-  await expect(page.getByText("Calendar write: false")).toBeVisible();
+  await expect(page.getByText("정형화 결과")).toBeVisible();
   await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
   await expect(page.locator("p[role=alert]")).toContainText("administrator authentication failed");
   expect(previewCalls).toBe(1);

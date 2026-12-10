@@ -18,7 +18,6 @@ from sqlalchemy import or_, select
 
 from .agents.analysis import analyze_event, is_manually_normalized
 from .agents.settlement_review import SettlementReviewAgent
-from .config import classify_since
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
@@ -964,7 +963,7 @@ def read_sync_snapshot() -> dict[str, object]:
 
 @app.get("/board/events")
 def read_board_events(
-    category: Literal["all", "중계", "음향", "송출"] = "all",
+    category: Literal["all", "중계", "음향", "송출", "비업무"] = "all",
     status: Literal["all", "확정", "예정", "취소예정", "취소", "초안"] = "all",
     needs_normalization: bool = False,
 ) -> dict[str, object]:
@@ -1036,7 +1035,6 @@ def read_new_events() -> dict[str, object]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="no synchronization snapshot") from exc
     events = []
-    classify_configured = classify_since() is not None
     for raw in snapshot.events:
         if not event_is_auto_classifiable(raw):
             continue
@@ -1045,48 +1043,23 @@ def read_new_events() -> dict[str, object]:
             if isinstance(raw.get("extendedProperties"), dict)
             else {}
         )
-        source = (
-            "/try"
-            if isinstance(private, dict) and private.get("omg_source") == "/try"
-            else "캘린더 직접 입력"
-        )
+        # /try is a write test, not a synchronized incoming-event queue item.
+        if isinstance(private, dict) and private.get("omg_source") == "/try":
+            continue
         events.append(
             {
                 "event_id": raw.get("id"),
                 "title": raw.get("summary", "(제목 없음)"),
                 "received_at": raw.get("updated") or raw.get("created"),
-                "source": source,
+                "source": "캘린더 직접 입력",
                 "stage": "분류",
             }
         )
     events.sort(key=lambda item: str(item["received_at"]), reverse=True)
-    if classify_configured:
-        with SessionLocal() as session:
-            try_events = session.scalars(select(CalendarEvent).where(
-                CalendarEvent.raw_extended_properties["private"]["omg_source"].as_string() == "/try"
-            )).all()
-        for stored in try_events:
-            if not any(item["event_id"] == stored.google_event_id for item in events):
-                received_at = cast(datetime | None, stored.google_created_at or stored.created_at)
-                if received_at is None:
-                    continue
-                events.append({"event_id": stored.google_event_id, "title": stored.raw_title or "(제목 없음)",
-                               "received_at": received_at.isoformat(),
-                               "source": "/try", "stage": "분류"})
     events.sort(key=lambda item: str(item["received_at"]), reverse=True)
     return {
         "events": events,
         "last_synced_at": snapshot.synced_at,
-        "provider_token": bool(snapshot.next_sync_token),
-        "limitation": (
-            "OMG_CLASSIFY_SINCE 미설정; 자동 분류 보류"
-            if not classify_configured
-            else (
-                None
-                if snapshot.next_sync_token
-                else "provider token 없음; 범위 재동기화 사용"
-            )
-        ),
     }
 
 

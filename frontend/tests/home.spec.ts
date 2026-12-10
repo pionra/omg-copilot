@@ -37,7 +37,7 @@ test("opens detail, returns to board, and shows typed not-found guidance", async
   await page.goto("/");
   await page.locator(".event-card").click();
   await expect(page.getByRole("heading", { name: "대표 중계-추" })).toBeVisible();
-  await expect(page.getByText("normalized", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "JSON 보기" })).toBeVisible();
   await expect(page.getByText("원문 설명", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /일정 보드로 돌아가기/ }).click();
   await expect(page.getByRole("heading", { name: "일정 보드" })).toBeVisible();

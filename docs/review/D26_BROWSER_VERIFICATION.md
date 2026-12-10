@@ -1,0 +1,33 @@
+# D-26 브라우저 검수 기록
+
+- 기준 브랜치: `feature/t_8d22092d`
+- 검수 대상: 로컬 FastAPI + Next.js 실제 서버 (Playwright 브라우저)
+- 외부 운영 Calendar/Gmail·결제·회계 쓰기: 0회 (Playwright API route는 테스트용 fake 응답만 사용)
+- 분류 에이전트: `backend/app/agents/classify.py` 변경 없음
+
+## 실행 기록
+
+```text
+frontend: npm run lint                 PASS
+frontend: npm run typecheck            PASS
+frontend: npm run build                PASS
+backend focused: 13 passed             PASS
+Playwright full suite: 19 passed       PASS (E2E_PORT_BASE allocated by make check)
+```
+
+## 화면별 확인
+
+- 보드: 로딩 중 `불러오는 중…`, 필터(중계·음향·송출·비업무), PM/분류 출처 표시, 0/0 중간 상태 숨김.
+- 새로 들어온 일정: 실제 동기화 목록만 표시하고 항목 클릭으로 상세 이동, 하단 전체 목록 숨김, 마지막 동기화 시각만 표시.
+- 이벤트 상세: 정형화 전 한 줄 타임라인 및 정형화 실행 입력, 정형화 결과 필드 카드·근거·신뢰도·JSON 토글, 한국어 단계 표시.
+- `/try`: 시작일·종료일 입력, 지정 예시 ② 원문, 필드 카드와 누락 목록, JSON 토글, 한국어 상태 문구.
+- `/settlement`: 월 없는 진입을 `/settlement/2026-10`으로 리다이렉트하고 보드 첫 화면에 정산 버튼과 데모 비밀번호 안내를 제공.
+
+## 캡처
+
+실제 브라우저 캡처는 `docs/review/d26-captures/` 아래에 저장했다.
+
+- `board.png`, `board-loaded.png`: 보드 초기·로드 화면
+- `new-events.png`: 새로 들어온 일정 탭
+- `try.png`, `try-example-2.png`: `/try` 입력 및 예시 ②
+- `settlement.png`: `/settlement` 월 없는 진입
