@@ -204,3 +204,6 @@
 - check는 실제 원문 5건, 근거 검증, 실패 시 규칙 기반 대체, 숫자 가드, OpenRouter 전환을 `backend/tests/test_gpt_classify.py`와 `make check`로 독립 검수한다.
 - D-27은 분류 에이전트 패치 적용 범위만 다룬다. 운영 Calendar/Gmail·결제·회계 쓰기와 실제 배포는 수행하지 않으며, 배포는 사용자가 `omg-deploy`로 수행한다.
 - D-27 check 승인·master 병합 후에만 D-26을 시작한다. 공유 작업 폴더는 동시에 한 카드만 사용한다.
+- 사용자는 D-27의 패치 선행 `git apply --check` 실패를 예외로 승인했다. 해당 패치는 pre-D27 기준으로 만들어졌고, 적용 전 master `ba208a2`에서 apply-check 통과가 확인되었으며, 최신 master 또는 이미 적용된 브랜치에서 `already exists`가 발생하는 것은 정상이다.
+- D-27의 최종 완료 기준은 (1) feature 브랜치에 `d04b528`와 `d7658d4` 두 패치 커밋이 존재함, (2) `make check` 통과, (3) `backend/tests/test_gpt_classify.py` 전체 통과 및 실제 snapshot 원문 5건 검증 커밋 `6ce47bc` 포함 여부다. 최신 master에서 패치 파일을 다시 `git apply --check`하는 항목은 완료 기준에서 제거한다.
+- 실제 OpenRouter 품질 평가는 D-27 check 범위에서 제외한다. 서버 배포 후 사용자가 서버 키로 `/try`에서 확인한다. 키 값과 실제 응답은 저장소·로그·카드에 기록하지 않는다.
