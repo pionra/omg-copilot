@@ -1,3 +1,5 @@
+import pytest
+
 from app.mail import (
     RecipientCandidate,
     SupplementMailService,
@@ -27,19 +29,29 @@ def test_mail_routes_owner_then_creator_then_admin_and_groups_duplicates() -> No
     ) == {"pm@example.test": ["PM"]}
 
 
-def test_mail_body_contains_korean_date_stages_and_encoded_event_link(monkeypatch) -> None:
+def test_mail_body_contains_korean_date_stages_and_encoded_token_link(monkeypatch) -> None:
     monkeypatch.setenv("MAIL_LINK_BASE_URL", "https://example.test/보완")
     body = supplement_body(
         event_title="공연-추",
         start_date="2026-10-01",
         missing=[{"stage": 1, "item": "장소"}],
-        event_id="event/id",
+        token="token/id",
     )
     assert "공연-추" in body
     assert "2026-10-01" in body
     assert "장소" in body
-    assert "event%2Fid" in body
-    assert supplement_link("event/id").startswith("https://example.test/")
+    assert "token%2Fid" in body
+    assert supplement_link("token/id").startswith("https://example.test/")
+
+
+def test_missing_mail_link_base_url_cannot_create_a_public_or_relative_link(monkeypatch) -> None:
+    monkeypatch.delenv("MAIL_LINK_BASE_URL", raising=False)
+    with pytest.raises(ValueError, match="MAIL_LINK_BASE_URL"):
+        supplement_link("token-demo")
+
+    monkeypatch.setenv("MAIL_LINK_BASE_URL", "   ")
+    with pytest.raises(ValueError, match="MAIL_LINK_BASE_URL"):
+        supplement_link("token-demo")
 
 
 def test_people_override_replaces_fixture_mailbox(monkeypatch) -> None:

@@ -1,6 +1,9 @@
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
 
+from app.db import SessionLocal
 from app.main import _sync_store, app
+from app.models import CalendarEvent, SupplementLink, SupplementRequest
 from app.supplements import build_change_proposal
 from app.sync import CALENDAR_ID, FixtureCalendarSource, SyncService
 
@@ -45,6 +48,28 @@ def test_supplement_examples_become_standard_field_changes_without_llm_math() ->
 def test_supplement_link_preview_then_approval_preserves_raw_and_never_writes_calendar() -> None:
     client = _client_with_fixture()
     event_id = _sync_store.load().events[0]["id"]
+    # The shared development DB may contain a prior run's request.  Isolate this
+    # scenario without changing the production rule that valid links are reused.
+    with SessionLocal.begin() as session:
+        event = session.scalar(
+            select(CalendarEvent).where(CalendarEvent.google_event_id == event_id)
+        )
+        if event is not None:
+            request_ids = session.scalars(
+                select(SupplementRequest.id).where(
+                    SupplementRequest.calendar_event_id == event.id,
+                    SupplementRequest.stage == "operations",
+                )
+            ).all()
+            if request_ids:
+                session.execute(
+                    delete(SupplementLink).where(
+                        SupplementLink.supplement_request_id.in_(request_ids)
+                    )
+                )
+                session.execute(
+                    delete(SupplementRequest).where(SupplementRequest.id.in_(request_ids))
+                )
 
     link = client.post("/supplement/links", json={"event_id": event_id, "stage": "operations"})
     assert link.status_code == 201

@@ -203,7 +203,7 @@ def _send_supplement(state: GraphState) -> GraphState:
                 if recipient
                 else state.get("mail_candidates", [])
             )
-            if not os.getenv("MAIL_LINK_BASE_URL", "https://omg.pionra.work").strip():
+            if not os.getenv("MAIL_LINK_BASE_URL", "").strip():
                 _log(
                     state,
                     "supplement_request",

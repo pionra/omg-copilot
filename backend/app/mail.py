@@ -48,14 +48,16 @@ def people_email_map(path: str = "fixtures/master/people.json") -> dict[str, str
 
 
 def supplement_link(token: str) -> str:
-    base = os.getenv("MAIL_LINK_BASE_URL", "https://omg.pionra.work").rstrip("/")
+    base = os.getenv("MAIL_LINK_BASE_URL", "").strip().rstrip("/")
+    if not base:
+        raise ValueError("MAIL_LINK_BASE_URL is required to build supplement links")
     encoded = quote(token, safe="")
-    return f"{base}/supplement/{encoded}" if base else f"/supplement/{encoded}"
+    return f"{base}/supplement/{encoded}"
 
 
 def supplement_body(
     *, event_title: str, start_date: str, missing: Sequence[dict[str, Any]],
-    token: str | None = None, event_id: str | None = None
+    token: str
 ) -> str:
     grouped: dict[str, list[str]] = {}
     for item in missing:
@@ -63,10 +65,7 @@ def supplement_body(
     lines = [f"일정: {event_title}", f"시작일(Asia/Seoul): {start_date}", "", "단계별 누락 항목:"]
     for stage, items in grouped.items():
         lines.append(f"- {stage}: {', '.join(dict.fromkeys(items))}")
-    link_token = token if token is not None else event_id
-    if link_token is None:
-        raise ValueError("supplement link token is required")
-    lines.extend(["", f"보완 입력 링크: {supplement_link(link_token)}"])
+    lines.extend(["", f"보완 입력 링크: {supplement_link(token)}"])
     return "\n".join(lines)
 
 
