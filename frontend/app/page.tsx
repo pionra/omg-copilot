@@ -6,7 +6,7 @@ type Category = "all" | "중계" | "음향" | "송출" | "비업무";
 type CheckEntry = { field?: string; reason?: string; detail?: string; evidence?: unknown };
 type EventRow = { event_id: string; title: string; date: string; displayDate?: string; category: string; status: string; source: { event_id: string; title: string; date: string }; summary: { pm?: string | null; flags?: string[]; checks?: CheckEntry[]; classification_source?: string | null } };
 type MissingEntry = string | { stage?: string | null; item?: string | null; owner?: string | null };
-type EventDetail = { source: { event_id: string; title: string; date: unknown; location: string; description: string }; raw: Record<string, unknown>; normalized: Record<string, unknown>; summary: { status: string; category: string; missing: MissingEntry[]; checks?: CheckEntry[]; flags: string[]; classification_source?: string | null } };
+type EventDetail = { source: { event_id: string; title: string; date: unknown; end?: unknown; location: string; description: string }; raw: Record<string, unknown>; normalized: Record<string, unknown>; summary: { status: string; category: string; missing: MissingEntry[]; checks?: CheckEntry[]; flags: string[]; classification_source?: string | null } };
 type AgentRun = { id: string; agent_name: string; trigger_type: string; status: string; started_at: string | null; finished_at: string | null; input_summary: Record<string, unknown>; output_summary: Record<string, unknown> };
 type NormalizationProposal = { event_id: string; previous: Record<string, unknown>; next: Record<string, unknown>; status: string; calendar_updated: boolean; saved_in_app?: boolean; calendar_read_back?: Record<string, unknown> };
 type NewEvent = { event_id: string; title: string; received_at: string; source: string; stage: string };
@@ -156,10 +156,21 @@ function EventDetailView({ detail }: { detail: EventDetail }) {
   const formatDate = (value: unknown) => {
     const raw = typeof value === "object" && value !== null ? (value as { date?: string }).date : String(value ?? "");
     if (!raw) return "날짜 없음";
-    const date = new Date(`${raw}T00:00:00+09:00`);
+    const date = new Date(`${raw}T00:00:00Z`);
     return `${raw}(${date.toLocaleDateString("ko-KR", { weekday: "short", timeZone: "Asia/Seoul" }).replace("요일", "")})`;
   };
-  const date = formatDate(detail.source.date);
+  const formatDateRange = (startValue: unknown, endValue: unknown) => {
+    const startRaw = typeof startValue === "object" && startValue !== null ? (startValue as { date?: string }).date : String(startValue ?? "");
+    const endRaw = typeof endValue === "object" && endValue !== null ? (endValue as { date?: string }).date : String(endValue ?? "");
+    if (!startRaw || !endRaw || !/^\d{4}-\d{2}-\d{2}$/.test(startRaw) || !/^\d{4}-\d{2}-\d{2}$/.test(endRaw)) return formatDate(startValue);
+    const endDate = new Date(`${endRaw}T00:00:00Z`);
+    endDate.setUTCDate(endDate.getUTCDate() - 1);
+    const displayEndRaw = endDate.toISOString().slice(0, 10);
+    if (displayEndRaw === startRaw) return formatDate(startValue);
+    const weekday = (raw: string) => new Date(`${raw}T00:00:00Z`).toLocaleDateString("ko-KR", { weekday: "short", timeZone: "Asia/Seoul" }).replace("요일", "");
+    return `${startRaw}(${weekday(startRaw)}) ~ ${displayEndRaw.slice(5)}(${weekday(displayEndRaw)})`;
+  };
+  const date = formatDateRange(detail.source.date, detail.source.end);
   const normalizedEntries = Object.entries(detail.normalized).filter(([key]) => !["evidence", "confidence", "flags", "missing", "checks", "review", "source", "review_status", "field_labels", "category", "status"].includes(key));
   const evidence = detail.normalized.evidence as Record<string, unknown> | undefined;
   const confidence = detail.normalized.confidence as Record<string, number> | undefined;

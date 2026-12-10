@@ -1106,6 +1106,7 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
             "event_id": event_id,
             "title": raw.get("summary", ""),
             "date": raw.get("start", {}),
+            "end": raw.get("end", {}),
             "location": raw.get("location", ""),
             "description": raw.get("description", ""),
         },

@@ -46,6 +46,17 @@ def test_board_event_summary_exposes_checks_and_classification_source() -> None:
         assert summary["classification_source"] in {"gpt", "rules", "rules_fallback"}
 
 
+def test_event_detail_exposes_calendar_end_for_date_range() -> None:
+    client = _client_with_fixture()
+
+    board = client.get("/board/events").json()
+    event = next(item for item in board["events"] if item["date"] == "2026-10-02")
+    payload = client.get(f"/board/events/{event['event_id']}").json()
+
+    assert payload["source"]["date"] == {"date": "2026-10-02"}
+    assert payload["source"]["end"] == {"date": "2026-10-05"}
+
+
 def test_event_detail_returns_typed_404_for_unknown_event() -> None:
     client = _client_with_fixture()
 

@@ -11,9 +11,10 @@
 frontend: npm run lint                 PASS
 frontend: npm run typecheck            PASS
 frontend: npm run build                PASS
-backend focused: 4 passed              PASS (event detail/board contract)
+backend focused: 5 passed              PASS (event detail/board contract/date range)
 Playwright full suite: 20 passed       PASS (E2E_PORT_BASE allocated by make check)
-Playwright regression: 1 passed        PASS (checks + structured evidence, console errors 0)
+Playwright date-range regression: 1 passed       PASS (exclusive end - 1 display, console errors 0)
+Live backend detail API: PASS (`source.end.date=2026-10-05`, source_writes=0)
 Playwright live /try: POST 200       PASS (Next `/api` rewrite, preview cards rendered, console errors 0)
 Playwright focused /try: 7 passed    PASS (SPEC field cards, readable evidence, per-field source)
 Live browser /try field cards: PASS (rules evidence strings, internal keys hidden, JSON toggle, console errors 0)
