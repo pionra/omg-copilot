@@ -98,7 +98,7 @@ export default function QueuePage() {
     <h1>확인 필요</h1>
     <p className="subtitle">금액·인원이 바뀌는 변경안만 여기서 관리자가 승인합니다. 장소·날짜 같은 나머지 보완은 담당자 확인 후 자동으로 반영되고, 기록은 &lsquo;전체 기록&rsquo;에서 볼 수 있습니다.</p>
     <section className="queue-auth" aria-label="관리자 확인">
-      <div><label htmlFor="queue-password">관리자 비밀번호</label><input id="queue-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></div>
+      <div><label htmlFor="queue-password">관리자 비밀번호 (정산 비밀번호 아님)</label><input id="queue-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} /></div>
       <div><label htmlFor="queue-approver">확인자 이름</label><input id="queue-approver" value={approver} onChange={event => setApprover(event.target.value)} /></div>
     </section>
     <div className="queue-filter" role="group" aria-label="목록 범위">

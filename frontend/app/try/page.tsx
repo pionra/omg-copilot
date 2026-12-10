@@ -64,15 +64,20 @@ export default function TryPage() {
   };
   const addEvent = async () => {
     setError(""); setMessage("");
-    const response = await fetch(apiUrl("/try/calendar"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, admin_password: password }) });
-    const payload = await response.json();
-    if (!response.ok) { setError(payload.detail ?? "테스트 캘린더 추가가 거절되었습니다."); return; }
-    if (payload.calendar_write !== true || typeof payload.event_id !== "string" || !payload.event_id) {
-      setError(payload.failure_reason ?? "테스트 캘린더에 추가하지 못했습니다.");
-      return;
+    if (!password.trim()) { setError("관리자 비밀번호를 입력해야 테스트 캘린더에 추가할 수 있습니다."); return; }
+    try {
+      const response = await fetch(apiUrl("/try/calendar"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...form, admin_password: password }) });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) { setError(response.status === 403 ? "관리자 비밀번호가 올바르지 않습니다. 입력값을 확인하고 다시 시도하세요." : payload.detail ?? "테스트 캘린더 추가에 실패했습니다. 잠시 후 다시 시도하세요."); return; }
+      if (payload.calendar_write !== true || typeof payload.event_id !== "string" || !payload.event_id) {
+        setError(payload.failure_reason ?? "테스트 캘린더에 추가하지 못했습니다. 입력을 확인하고 다시 시도하세요.");
+        return;
+      }
+      setTryStatus(null); setStatusError(""); setEventId(payload.event_id);
+      setMessage(`${payload.status ?? "동기화 대기 중"} · 캘린더에 추가했습니다 · event_id ${payload.event_id}`);
+    } catch (reason) {
+      setError(reason instanceof Error ? `테스트 캘린더 추가에 실패했습니다: ${reason.message}` : "테스트 캘린더 추가에 실패했습니다. 잠시 후 다시 시도하세요.");
     }
-    setTryStatus(null); setStatusError(""); setEventId(payload.event_id);
-    setMessage(`${payload.status ?? "동기화 대기 중"} · 캘린더에 추가했습니다 · event_id ${payload.event_id}`);
   };
   // Demo backup: open the same supplement link the mail carries, without waiting for mail.
   const openSupplementLink = async () => {
@@ -110,7 +115,7 @@ export default function TryPage() {
       <label htmlFor="try-location">위치</label><input id="try-location" value={form.location} onChange={event => update("location", event.target.value)} />
       <label htmlFor="try-description">설명</label><textarea id="try-description" value={form.description} onChange={event => update("description", event.target.value)} />
       <div className="assistant-link"><button className="primary-button" onClick={() => void previewEvent()}>정형화 미리보기</button><button className="secondary-button" onClick={() => void addEvent()}>테스트 캘린더에 추가</button></div>
-      <label htmlFor="try-password">관리자 비밀번호 (캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
+      <label htmlFor="try-password">관리자 비밀번호 (정산 비밀번호 아님 · 캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
       {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role="status">{message}</p>}
       {tryStatus && <section className="detail-card" aria-label="캘린더 처리 상태"><h2>캘린더 처리 상태</h2><p data-testid="try-status-top">현재 단계: {tryStatus.status ?? "확인 중"}</p></section>}
       {tryStatus && <section className="detail-card" aria-label="현재 처리 단계"><p data-testid="try-status-bottom">현재 단계: {tryStatus.status ?? "확인 중"}</p>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{tryStatus.htmlLink && <p><a href={tryStatus.htmlLink}>Calendar 이벤트 열기</a></p>}{tryStatus.mail_unnecessary_reason && <p>메일 불필요: {tryStatus.mail_unnecessary_reason}</p>}{tryStatus.status === "메일" && <p><button type="button" className="secondary-button" onClick={() => void openSupplementLink()}>보완 링크 열기 (메일과 같은 링크)</button></p>}{linkError && <p className="notice error" role="alert">{linkError}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}

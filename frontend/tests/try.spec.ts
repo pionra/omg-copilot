@@ -10,8 +10,9 @@ test("try page previews without Calendar write and rejects missing admin auth", 
   await page.getByRole("button", { name: "정형화 미리보기" }).click();
   await expect(page.getByRole("heading", { name: /정형화 결과/ })).toBeVisible();
   await expect(page.getByText("정형화 결과")).toBeVisible();
+  await page.getByLabel("관리자 비밀번호 (정산 비밀번호 아님 · 캘린더 추가 시 필요)").fill("wrong-secret");
   await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
-  await expect(page.locator("p[role=alert]")).toContainText("administrator authentication failed");
+  await expect(page.locator("p[role=alert]")).toContainText("관리자 비밀번호가 올바르지 않습니다");
   expect(previewCalls).toBe(1);
   expect(calendarCalls).toBe(1);
   expect(new URL(previewUrl).origin).toBe(new URL(page.url()).origin);
@@ -97,7 +98,7 @@ test("try calendar add polls status and renders the pipeline", async ({ page }) 
     } });
   });
   await page.goto("/try");
-  await page.getByLabel("관리자 비밀번호 (캘린더 추가 시 필요)").fill("ops-secret");
+  await page.getByLabel("관리자 비밀번호 (정산 비밀번호 아님 · 캘린더 추가 시 필요)").fill("ops-secret");
   await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
   await expect(page.getByRole("status")).toContainText("동기화 대기 중");
   await expect(page.getByRole("region", { name: "캘린더 처리 상태" })).toBeVisible();
@@ -113,6 +114,7 @@ test("try calendar status polling shows a recoverable error", async ({ page }) =
     await route.fulfill({ status: 503, json: { detail: "status service unavailable" } });
   });
   await page.goto("/try");
+  await page.getByLabel("관리자 비밀번호 (정산 비밀번호 아님 · 캘린더 추가 시 필요)").fill("ops-secret");
   await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
   await expect(page.locator("p.notice.error")).toContainText("status service unavailable");
 });
@@ -127,6 +129,7 @@ test("try calendar provider failure is an alert and does not poll", async ({ pag
     await route.fulfill({ json: { status: "들어옴" } });
   });
   await page.goto("/try");
+  await page.getByLabel("관리자 비밀번호 (정산 비밀번호 아님 · 캘린더 추가 시 필요)").fill("ops-secret");
   await page.getByRole("button", { name: "테스트 캘린더에 추가" }).click();
   await expect(page.locator("p[role=alert]")).toContainText("provider unavailable");
   await page.waitForTimeout(100);

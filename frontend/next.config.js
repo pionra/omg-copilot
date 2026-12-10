@@ -13,12 +13,16 @@ function rootEnvValue(name) {
 }
 
 const backendUrl = process.env.API_BASE_URL || rootEnvValue("API_BASE_URL");
+const settlementDemoPassword = process.env.NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD || rootEnvValue("NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD");
 
 if (!backendUrl) {
   throw new Error("API_BASE_URL must be set in the environment or repository .env");
 }
 
 const nextConfig = {
+  env: {
+    NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD: settlementDemoPassword,
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${backendUrl}/:path*` }];
   },

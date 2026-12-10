@@ -68,14 +68,25 @@ test("a closed month can be reopened by an administrator with a reason", async (
     await route.fulfill({ json: { status: "review", period_month: "2026-11", reopen_count: 1 } });
   });
   await page.goto("/settlement/2026-11");
-  await page.getByLabel("정산 비밀번호").fill("server-only-secret");
+  await page.getByLabel("정산 담당자 비밀번호 (관리자 비밀번호 아님)").fill("server-only-secret");
   await page.getByRole("button", { name: "인증하고 조회" }).click();
   await expect(page.getByText("마감 완료")).toBeVisible();
   await page.getByLabel("관리자 비밀번호").fill("admin-secret");
   await page.getByLabel("취소 사유").fill("확인 필요 정리");
   await page.getByRole("button", { name: "마감 취소" }).click();
-  await expect(page.getByText("마감 취소됨 · 검토 중")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "마감 취소됨 · 검토 중" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "마감 이력 1회 취소" })).toBeVisible();
   await expect(page.getByRole("button", { name: "월 마감" })).toBeVisible();
   expect(body).toEqual({ admin_password: "admin-secret", reason: "확인 필요 정리" });
+});
+
+test("key screens fit narrow mobile widths without horizontal scrolling", async ({ page }) => {
+  await page.route("**/api/settlement/months", route => route.fulfill({ json: { months: ["2026-11"] } }));
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ["/try", "/settlement", "/ops"]) {
+      await page.goto(path);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+  }
 });
