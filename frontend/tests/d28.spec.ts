@@ -80,13 +80,22 @@ test("a closed month can be reopened by an administrator with a reason", async (
   expect(body).toEqual({ admin_password: "admin-secret", reason: "확인 필요 정리" });
 });
 
-test("key screens fit narrow mobile widths without horizontal scrolling", async ({ page }) => {
+test("all shared-menu screens fit narrow mobile widths without horizontal scrolling", async ({ page }) => {
+  await page.route("**/api/board/events**", route => route.fulfill({ json: { status: "success", count: 0, total_count: 0, events: [] } }));
   await page.route("**/api/settlement/months", route => route.fulfill({ json: { months: ["2026-11"] } }));
+  const consoleErrors: string[] = [];
+  page.on("console", message => { if (message.type() === "error") consoleErrors.push(`${message.text()} @ ${message.location().url}`); });
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const path of ["/try", "/settlement", "/ops"]) {
+    for (const path of ["/", "/about", "/queue", "/ops", "/settlement", "/try", "/assistant"]) {
       await page.goto(path);
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await expect.poll(async () => {
+        const metrics = await page.evaluate(() => ({ fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
+        if (!metrics.fits) console.log(`mobile overflow ${path} ${width}px: ${metrics.scrollWidth}/${metrics.clientWidth}`);
+        return metrics.fits;
+      }).toBe(true);
+      await expect(page.locator("nav[aria-label='주요 메뉴']")).toBeVisible();
     }
   }
+  expect(consoleErrors).toEqual([]);
 });
