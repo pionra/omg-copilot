@@ -21,3 +21,9 @@ test("presentation masking covers equipment-included pay, the quote line and mon
   expect(maskSensitiveDisplay({ evidence: "견적 1000 확정", confidence: 0.9, source: "gpt" }, { key: "quote_manwon" })).toEqual({ evidence: "●●", confidence: 0.9, source: "gpt" });
   expect(maskSensitiveDisplay({ evidence: "24일 공연", confidence: 0.95 }, { key: "show_dates" })).toEqual({ evidence: "24일 공연", confidence: 0.95 });
 });
+
+test("lone equipment numbers are not mistaken for the quote line", () => {
+  expect(maskSensitiveDisplay({ models: ["1700"], vehicles: ["4414"], rental: ["1700"] })).toEqual({ models: ["1700"], vehicles: ["4414"], rental: ["1700"] });
+  expect(displayText("(1700+4414)")).toBe("(1700+4414)");
+  expect(displayText("EFP2 (4414+1700)\n24일 공연\n1000")).toBe("EFP2 (4414+1700)\n24일 공연\n●●");
+});
