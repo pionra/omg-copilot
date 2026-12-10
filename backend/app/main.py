@@ -47,7 +47,9 @@ from .models import (
     CalendarEvent,
     ConfirmationQueueItem,
     EventVersion,
+    NotificationDelivery,
     OpsRun,
+    SupplementLink,
     SupplementRequest,
 )
 from .ops import build_briefing, project_run, schedule_definitions
@@ -1107,6 +1109,7 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
             "title": raw.get("summary", ""),
             "date": raw.get("start", {}),
             "end": raw.get("end", {}),
+            "html_link": raw.get("htmlLink"),
             "location": raw.get("location", ""),
             "description": raw.get("description", ""),
         },
@@ -1114,8 +1117,11 @@ def read_event_detail(event_id: str) -> dict[str, object] | JSONResponse:
         "normalized": normalized,
         "summary": {
             "status": normalized.get("status"),
+            "title_status": normalized.get("title_status", normalized.get("status")),
+            "review_status": normalized.get("review_status"),
             "category": normalized.get("category"),
             "missing": normalized.get("missing", []),
+            "missing_count": len(normalized.get("missing", []) or []),
             "checks": normalized.get("checks", []),
             "flags": normalized.get("flags", []),
             "classification_source": normalized.get("source"),
@@ -1142,6 +1148,7 @@ def normalize_event(event_id: str, payload: NormalizationRequest) -> dict[str, o
         analyze_event(raw)["normalized"]
     )
     analyzed = analyze_event(raw)["normalized"]
+    _record_manual_normalization_runs(event_id, analyzed)
     # The result is stored in the app (not in the Calendar text); the event is
     # treated as normalized from now on.  Calendar text changes still require
     # a separate human-approved write-back.
@@ -1159,6 +1166,103 @@ def normalize_event(event_id: str, payload: NormalizationRequest) -> dict[str, o
     }
     _normalization_proposals[event_id] = proposal
     return proposal
+
+
+def _record_manual_normalization_runs(event_id: str, normalized: dict[str, object]) -> None:
+    """Persist classification and review records for a manual execution."""
+    source = str(normalized.get("source") or "rules")
+    provider = "LLM" if source == "gpt" else "규칙 대체"
+    caught = normalized.get("caught_errors")
+    caught_errors = caught if isinstance(caught, list) else []
+    reason = "; ".join(
+        str(item.get("detail") or item.get("reason"))
+        for item in caught_errors if isinstance(item, dict)
+    )[:500]
+    review = normalized.get("review")
+    missing_count = len(review.get("missing", [])) if isinstance(review, dict) else 0
+    check_count = len(review.get("checks", [])) if isinstance(review, dict) else 0
+    now = datetime.now(UTC)
+    with SessionLocal.begin() as session:
+        for agent_name, execution, extra in (
+            ("collector_parser", "classification", {"source": source}),
+            ("review_supplement", "review", {"missing_count": missing_count, "check_count": check_count}),
+        ):
+            session.add(AgentRun(
+                agent_name=agent_name,
+                trigger_type="manual_normalization",
+                calendar_event_id=event_id,
+                status="caught_error" if caught_errors else "success",
+                started_at=now,
+                finished_at=now,
+                input_summary={"event_id": event_id, "execution": "manual_normalization"},
+                output_summary={
+                    "event_id": event_id,
+                    "execution": execution,
+                    "provider": provider,
+                    "caught_error": bool(caught_errors),
+                    "reason": reason or None,
+                    **extra,
+                },
+                error_message=reason or None,
+            ))
+
+
+@app.get("/board/events/{event_id}/supplements")
+def read_event_supplements(event_id: str) -> dict[str, object]:
+    """Return masked supplement delivery history and the latest input link."""
+    with SessionLocal() as session:
+        deliveries = session.scalars(select(NotificationDelivery).where(
+            NotificationDelivery.calendar_event_id == event_id
+        ).order_by(NotificationDelivery.created_at.desc())).all()
+        request = session.scalar(select(SupplementRequest).join(
+            CalendarEvent, SupplementRequest.calendar_event_id == CalendarEvent.id
+        ).where(CalendarEvent.google_event_id == event_id).order_by(SupplementRequest.created_at.desc()))
+        link = session.scalar(select(SupplementLink).where(
+            SupplementLink.supplement_request_id == request.id
+        ).order_by(SupplementLink.created_at.desc())) if request else None
+        items = [{
+            "recipient": item.recipient_email,
+            "sent_at": item.sent_at.isoformat() if item.sent_at else None,
+            "responded_at": item.responded_at.isoformat() if item.responded_at else None,
+            "status": item.delivery_status,
+            "error": item.error_message,
+        } for item in deliveries]
+        return {
+            "status": "success", "count": len(items), "items": items,
+            "request": {
+                "status": request.status, "stage": request.stage,
+                "link": f"/supplement/{link.token_value}" if link and link.token_value else None,
+            } if request else None,
+        }
+
+
+@app.post("/board/events/{event_id}/supplement-request")
+def send_event_supplement_request(event_id: str, payload: NormalizationRequest) -> dict[str, object]:
+    """Send through the configured guarded adapter after admin authentication."""
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    try:
+        raw = next(event for event in _sync_store.load().events if event.get("id") == event_id)
+    except (FileNotFoundError, StopIteration) as exc:
+        raise HTTPException(status_code=404, detail="event not found") from exc
+    analyzed = analyze_event(raw)["normalized"]
+    with SessionLocal.begin() as session:
+        link = create_link(raw, "intake", db_session=session)
+        request = session.get(SupplementRequest, link["request_id"])
+        result = _runtime_mail_service.send(
+            session=session,
+            subject=f"보완 요청: {raw.get('summary', '(제목 없음)')}",
+            body=f"누락 항목: {analyzed.get('missing', [])}\n보완 링크: /supplement/{link['token']}",
+            candidates=_mail_candidates(raw),
+            supplement_request_id=request.id if request else None,
+            calendar_event_id=event_id,
+        )
+        return {
+            "status": result.outcome.value, "event_id": event_id,
+            "request_id": request.id if request else None,
+            "delivery_id": result.delivery_id, "recipient": mask_email(result.recipient),
+            "link": f"/supplement/{link['token']}",
+        }
 
 
 @app.post("/board/events/{event_id}/normalize/approve")

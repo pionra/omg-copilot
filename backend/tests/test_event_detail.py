@@ -76,3 +76,55 @@ def test_people_fixture_is_readable_and_test_only() -> None:
     assert len(people) >= 3
     assert all(person["email"].endswith("@example.test") for person in people)
     assert {"alias", "role", "email"} <= set(people[0])
+
+
+def test_detail_separates_title_and_review_status_and_preserves_html_link() -> None:
+    client = _client_with_fixture()
+    event_id = client.get("/board/events").json()["events"][0]["event_id"]
+
+    payload = client.get(f"/board/events/{event_id}").json()
+
+    assert "title_status" in payload["summary"]
+    assert "review_status" in payload["summary"]
+    assert "missing_count" in payload["summary"]
+    assert "html_link" in payload["source"]
+
+
+def test_manual_normalization_records_classification_and_review_runs(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-admin")
+    monkeypatch.setenv("CLASSIFY_PROVIDER", "rules")
+    client = _client_with_fixture()
+    event_id = client.get("/board/events").json()["events"][0]["event_id"]
+
+    response = client.post(
+        f"/board/events/{event_id}/normalize",
+        json={"admin_password": "test-admin"},
+    )
+
+    assert response.status_code == 200
+    runs = client.get(f"/agent-runs?event_id={event_id}").json()["runs"]
+    names = {run["agent_name"] for run in runs}
+    assert {"collector_parser", "review_supplement"} <= names
+    assert all(run["output_summary"]["event_id"] == event_id for run in runs[-2:])
+    assert all(run["output_summary"]["provider"] in {"LLM", "규칙 대체"} for run in runs[-2:])
+
+
+def test_supplement_history_masks_recipient_and_requires_admin_to_send(monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_PASSWORD", "test-admin")
+    client = _client_with_fixture()
+    event_id = client.get("/board/events").json()["events"][0]["event_id"]
+
+    denied = client.post(
+        f"/board/events/{event_id}/supplement-request", json={"admin_password": "bad"}
+    )
+    assert denied.status_code == 403
+    sent = client.post(
+        f"/board/events/{event_id}/supplement-request",
+        json={"admin_password": "test-admin"},
+    )
+    assert sent.status_code == 200
+    history = client.get(f"/board/events/{event_id}/supplements")
+    assert history.status_code == 200
+    assert history.json()["count"] >= 1
+    assert "@" in history.json()["items"][0]["recipient"]
+    assert "token" not in history.json()["items"][0]["recipient"]

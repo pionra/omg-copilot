@@ -6,10 +6,11 @@ type Category = "all" | "중계" | "음향" | "송출" | "비업무";
 type CheckEntry = { field?: string; reason?: string; detail?: string; evidence?: unknown };
 type EventRow = { event_id: string; title: string; date: string; displayDate?: string; category: string; status: string; source: { event_id: string; title: string; date: string }; summary: { pm?: string | null; flags?: string[]; checks?: CheckEntry[]; classification_source?: string | null } };
 type MissingEntry = string | { stage?: string | null; item?: string | null; owner?: string | null };
-type EventDetail = { source: { event_id: string; title: string; date: unknown; end?: unknown; location: string; description: string }; raw: Record<string, unknown>; normalized: Record<string, unknown>; summary: { status: string; category: string; missing: MissingEntry[]; checks?: CheckEntry[]; flags: string[]; classification_source?: string | null } };
+type EventDetail = { source: { event_id: string; title: string; date: unknown; end?: unknown; html_link?: string | null; location: string; description: string }; raw: Record<string, unknown>; normalized: Record<string, unknown>; summary: { status: string; title_status?: string; review_status?: string; missing: MissingEntry[]; missing_count?: number; checks?: CheckEntry[]; flags: string[]; category: string; classification_source?: string | null } };
 type AgentRun = { id: string; agent_name: string; trigger_type: string; status: string; started_at: string | null; finished_at: string | null; input_summary: Record<string, unknown>; output_summary: Record<string, unknown> };
 type NormalizationProposal = { event_id: string; previous: Record<string, unknown>; next: Record<string, unknown>; status: string; calendar_updated: boolean; saved_in_app?: boolean; calendar_read_back?: Record<string, unknown> };
 type NewEvent = { event_id: string; title: string; received_at: string; source: string; stage: string };
+type SupplementHistory = { count: number; items?: { recipient: string; sent_at: string | null; responded_at: string | null; status: string; error?: string | null }[]; request?: { link?: string | null; status: string; stage: string } | null };
 // Keep board requests same-origin so Next's /api rewrite preserves the backend contract.
 // A direct public backend URL would bypass the rewrite and can serve a stale API shape.
 const apiUrl = (path: string) => `/api${path}`;
@@ -149,10 +150,13 @@ function NormalizationProposalView({ proposal, onApprove, onReject }: { proposal
 
 function EventDetailView({ detail }: { detail: EventDetail }) {
   const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [supplements, setSupplements] = useState<SupplementHistory | null>(null);
   const [showJson, setShowJson] = useState(false);
   const [activeEvidence, setActiveEvidence] = useState<string | null>(null);
   const [logFilter, setLogFilter] = useState("all");
   const [adminPassword, setAdminPassword] = useState("");
+  const [sendPassword, setSendPassword] = useState("");
+  const [sendError, setSendError] = useState("");
   const [normalizing, setNormalizing] = useState(false);
   const isRaw = detail.normalized.review_status === "not_normalized";
   useEffect(() => {
@@ -163,6 +167,10 @@ function EventDetailView({ detail }: { detail: EventDetail }) {
     const timer = window.setInterval(load, 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [detail.source.event_id, isRaw]);
+  useEffect(() => {
+    fetch(apiUrl(`/board/events/${encodeURIComponent(detail.source.event_id)}/supplements`))
+      .then(response => response.json()).then(payload => setSupplements(payload)).catch(() => setSupplements(null));
+  }, [detail.source.event_id]);
   const formatDate = (value: unknown) => {
     const raw = typeof value === "object" && value !== null ? (value as { date?: string }).date : String(value ?? "");
     if (!raw) return "날짜 없음";
@@ -187,16 +195,27 @@ function EventDetailView({ detail }: { detail: EventDetail }) {
   const visibleRuns = logFilter === "all" ? runs : runs.filter(run => logFilter === "caught_error" ? Boolean(run.output_summary.caught_error) : run.status === logFilter);
   const timeline: [string, string][] = [["동기화", "코드"], ["분류", "LLM"], ["검수", "코드"], ["보완 요청", "코드"], ["사람 승인", "사람"], ["캘린더 반영", "코드"], ["재분류", "LLM"], ["누락 0", ""], ["확정", "코드"]];
   const completedNames = new Set(runs.flatMap(run => [run.agent_name, run.trigger_type]));
+  const hasExecution = (name: string) => runs.some(run => run.output_summary.execution === name || run.agent_name === name);
   const normalize = async () => {
     setNormalizing(true);
     await fetch(apiUrl(`/board/events/${encodeURIComponent(detail.source.event_id)}/normalize`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ admin_password: adminPassword }) });
     window.location.reload();
   };
-  return <section aria-label="이벤트 상세" className="detail-view"><header className="detail-header"><div><h1>{detail.source.title}</h1><p className="subtitle">원본 일정 ID <code>{detail.source.event_id}</code></p></div>{!isRaw && <span className={`badge status-${detail.summary.status}`}>{detail.summary.status}</span>}</header>
-    <section className="detail-card timeline-card"><h2>처리 타임라인 {!isRaw && <small>자동 새로고침 · 5초</small>}</h2>{isRaw ? <p>정형화 전 — 자동 처리 대상 아님</p> : <ol className="process-timeline">{timeline.map(([step, owner]) => { const done = completedNames.has(step) || (step === "동기화" && runs.length > 0); const run = runs.find(item => item.agent_name === step || item.trigger_type === step); return <li className={done ? "done" : ""} key={step}><span>{done ? "✓" : "·"}</span><strong>{step}</strong>{owner && <small>{owner}{done && run?.finished_at ? ` · ${new Date(run.finished_at).toLocaleTimeString("ko-KR")}` : ""}</small>}</li>; })}</ol>}</section>
-    <div className="detail-grid"><section className="detail-card"><h2>원문</h2><dl><dt>제목</dt><dd>{detail.source.title}</dd><dt>날짜</dt><dd>{date}</dd><dt>위치</dt><dd>{detail.source.location || "(없음)"}</dd><dt>설명</dt><dd>{detail.source.description || "(없음)"}</dd></dl></section><section className="detail-card"><h2>상태·누락 요약</h2>{isRaw ? <p>정형화 전(원본) · 검수하지 않음</p> : <><p><span className={`badge status-${detail.summary.status}`}>{detail.summary.status}</span> <span className="badge category">{detail.summary.category}</span> <span className="badge">분류 출처 {detail.summary.classification_source ?? "rules"}</span></p><h3>누락 근거</h3>{detail.summary.missing.length ? <ul>{detail.summary.missing.map((item, index) => <li key={`${missingEntryLabel(item)}-${index}`}>{missingEntryLabel(item)}</li>)}</ul> : <p>누락 0 · 확정 가능</p>}<h3>확인 필요</h3>{detail.summary.checks?.length ? <ul>{detail.summary.checks.map((item, index) => <li key={index}>{checkEntryLabel(item)}</li>)}</ul> : <p>없음</p>}</>}</section></div>
+  const sendSupplement = async () => {
+    setSendError("");
+    const response = await fetch(apiUrl(`/board/events/${encodeURIComponent(detail.source.event_id)}/supplement-request`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ admin_password: sendPassword }) });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) { setSendError(payload.detail ?? "보완 요청을 보내지 못했습니다."); return; }
+    setSupplements(await fetch(apiUrl(`/board/events/${encodeURIComponent(detail.source.event_id)}/supplements`)).then(result => result.json()));
+    setSendPassword("");
+  };
+  const reviewLabel = isRaw ? "검수 전" : detail.summary.missing_count ? `보완 필요 ${detail.summary.missing_count}건` : "누락 0";
+  return <section aria-label="이벤트 상세" className="detail-view"><header className="detail-header"><div><h1>{detail.source.title}</h1><p className="subtitle">원본 일정 ID <code>{detail.source.event_id}</code></p></div><div className="badge-stack"><span className={`badge status-${detail.summary.title_status ?? detail.summary.status}`}>제목 · {detail.summary.title_status ?? detail.summary.status}</span><span className={`badge ${detail.summary.missing_count ? "review-warning" : "review-ok"}`}>검수 · {reviewLabel}</span></div></header>
+    <section className="detail-card timeline-card"><h2>처리 타임라인 {!isRaw && <small>자동 새로고침 · 5초</small>}</h2>{isRaw ? <p>정형화 전 — 자동 처리 대상 아님</p> : <ol className="process-timeline">{timeline.map(([step, owner]) => { const done = completedNames.has(step) || (step === "동기화" && runs.length > 0) || (step === "분류" && hasExecution("classification")) || (step === "검수" && hasExecution("review")); const run = runs.find(item => item.agent_name === step || item.trigger_type === step || item.output_summary.execution === (step === "분류" ? "classification" : "review")); return <li className={done ? "done" : ""} key={step}><span>{done ? "✓" : "·"}</span><strong>{step}</strong>{owner && <small>{owner}{done && run?.finished_at ? ` · ${new Date(run.finished_at).toLocaleTimeString("ko-KR")}` : ""}</small>}</li>; })}</ol>}</section>
+    <div className="detail-grid"><section className="detail-card"><h2>원문</h2><dl><dt>제목</dt><dd>{detail.source.title}</dd><dt>날짜</dt><dd>{date}</dd><dt>위치</dt><dd>{detail.source.location || "(없음)"}</dd><dt>설명</dt><dd>{detail.source.description || "(없음)"}</dd></dl>{detail.source.html_link && <a className="secondary-button" href={detail.source.html_link} target="_blank" rel="noreferrer">구글캘린더에서 열기</a>}</section><section className="detail-card"><h2>상태·누락 요약</h2>{isRaw ? <p>정형화 전(원본) · 검수하지 않음</p> : <><p><span className="badge category">{detail.summary.category}</span> <span className="badge">분류 출처 {detail.summary.classification_source ?? "rules"}</span></p><h3>누락 근거</h3>{detail.summary.missing.length ? <ul>{detail.summary.missing.map((item, index) => <li key={`${missingEntryLabel(item)}-${index}`}>{missingEntryLabel(item)}</li>)}</ul> : <p>누락 0 · 확정 가능</p>}<h3>확인 필요</h3>{detail.summary.checks?.length ? <ul>{detail.summary.checks.map((item, index) => <li key={index}>{checkEntryLabel(item)}</li>)}</ul> : <p>없음</p>}</>}</section></div>
     {isRaw && <section className="detail-card"><h2>정형화 결과</h2><p>아직 정형화하지 않았습니다</p><label htmlFor="detail-admin-password">관리자 비밀번호</label><input id="detail-admin-password" type="password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} placeholder="정형화 실행 시 필요" /><button type="button" className="primary-button" disabled={normalizing} onClick={() => void normalize()}>정형화 실행</button></section>}
     {!isRaw && <section className="detail-card"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(detail.normalized, null, 2)}</pre> : <div className="normalized-grid">{normalizedEntries.map(([key, value]) => <button type="button" className={`field-card ${activeEvidence === key ? "active" : ""}`} key={key} onClick={() => setActiveEvidence(activeEvidence === key ? null : key)}><strong>{SPEC_FIELD_LABELS[key]}</strong><span>{typeof value === "object" ? JSON.stringify(value) : String(value ?? "(없음)")}</span><small>{evidenceLabel(evidence?.[key])}</small><em>{confidence?.[key] == null ? "확인 필요" : `신뢰도 ${confidence[key]}`}</em>{key.includes("ratio") || key.includes("total") ? <b>코드 계산</b> : null}</button>)}</div>}</section>}
     <section className="detail-card" aria-label="에이전트 처리 로그"><div className="section-heading"><h2>에이전트 처리 로그</h2><select aria-label="로그 필터" value={logFilter} onChange={event => setLogFilter(event.target.value)}><option value="all">전체</option><option value="success">success</option><option value="caught_error">caught_error</option></select></div>{visibleRuns.length ? <ol>{visibleRuns.map(run => <li key={run.id}><strong>{run.agent_name}</strong> · {run.status} · {run.trigger_type} · {run.started_at ?? "시간 없음"}<br /><small>{JSON.stringify(run.output_summary)}</small></li>)}</ol> : <p>이 이벤트의 처리 로그가 없습니다.</p>}</section>
+    <section className="detail-card" aria-label="보완 요청 기록"><div className="section-heading"><h2>다음 행동</h2><a className="secondary-button" href={`/assistant?event_id=${encodeURIComponent(detail.source.event_id)}`}>입력 비서로 수정</a></div>{supplements?.items?.length ? <ul>{supplements.items.map((item, index) => <li key={index}>{item.recipient} · {item.sent_at ?? "시각 없음"} · 응답 {item.responded_at ? "있음" : "없음"} · {item.status}</li>)}</ul> : <p>보완 요청 기록이 없습니다.</p>}{supplements?.request?.link && <a className="secondary-button" href={supplements.request.link} target="_blank" rel="noreferrer">보완 링크 열기</a>}<label htmlFor="send-supplement-password">관리자 비밀번호</label><input id="send-supplement-password" type="password" value={sendPassword} onChange={event => setSendPassword(event.target.value)} /><button type="button" className="primary-button" disabled={!sendPassword} onClick={() => void sendSupplement()}>보완 요청 보내기</button>{sendError && <p className="notice error" role="alert">{sendError}</p>}</section>
   </section>;
 }
