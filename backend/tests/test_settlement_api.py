@@ -42,14 +42,13 @@ def test_settlement_months_api_uses_configured_range(monkeypatch):
     from app.main import app
 
     with TestClient(app) as client:
-        assert client.get("/settlement/months").json() == {
-            "months": ["2026-10", "2026-11", "2026-12"]
-        }
+        months = client.get("/settlement/months").json()
+        assert months["months"] == ["2026-10", "2026-11", "2026-12"]
+        assert [item["month"] for item in months["overview"]] == months["months"]
+        assert all("total_amount_manwon" not in item for item in months["overview"])
         monkeypatch.setenv("OMG_EVENT_RANGE_START", "2027-01-01")
         monkeypatch.setenv("OMG_EVENT_RANGE_END", "2027-02-28")
-        assert client.get("/settlement/months").json() == {
-            "months": ["2027-01", "2027-02"]
-        }
+        assert client.get("/settlement/months").json()["months"] == ["2027-01", "2027-02"]
 
 
 def test_settlement_december_allowed_and_out_of_range_rejected(monkeypatch):

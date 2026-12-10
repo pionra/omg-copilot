@@ -5,11 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 // Browser calls use Next's same-origin proxy by default. The proxy reads the
 // documented root API_BASE_URL and forwards these requests to the backend.
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "/api";
+const DEMO_PASSWORD = process.env.NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD ?? "";
 type Evidence = { event_id?: string; title?: string; start?: string; end?: string; link?: string; version?: string | number; etag?: string; updated?: string; amount_manwon?: number };
 type Line = { person?: string; person_id?: string; vendor_id?: string; event_id?: string; version_id?: string; version_number?: number; amount_manwon?: number; kind?: string; evidence?: Evidence };
 type Cost = Evidence & { name?: string };
 type Snapshot = { by_person?: Record<string, number>; total_amount_manwon?: number; tax_manwon?: number; tax_calculated?: boolean; lines?: Line[]; equipment_total_manwon?: number; vendor_total_manwon?: number; equipment?: Cost[]; vendors?: Cost[]; quote_total_manwon?: number; labor_ratio_percent?: number | null; equipment_ratio_percent?: number | null; event_evidence?: Evidence[]; needs_review?: { reason?: string; title?: string; event_id?: string }[]; excluded_event_count?: number; post_close_changed?: boolean };
-type Period = { period_month: string; status: string; snapshot: Snapshot | null; review_agent?: { source: string; lines: string[]; caught_error?: string | null } };
+type CloseHistory = { closed_at?: string | null; reopened_at?: string; reopened_by?: string; reason?: string; total_amount_manwon?: number };
+type Period = { period_month: string; status: string; snapshot: Snapshot | null; review_agent?: { source: string; lines: string[]; caught_error?: string | null; rejected_numbers?: string[] }; close_history?: CloseHistory[] };
 
 function won(value: number | undefined) { return `${(value ?? 0).toLocaleString("ko-KR")}만원`; }
 function ratio(value: number | null | undefined) { return value == null ? "확인 필요" : `${value.toLocaleString("ko-KR")}％`; }
@@ -22,6 +24,8 @@ export default function SettlementPage({ params }: { params: { period: string } 
   const [months, setMonths] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [reopenReason, setReopenReason] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(async (month = period) => {
@@ -35,6 +39,14 @@ export default function SettlementPage({ params }: { params: { period: string } 
   }, [period]);
 
   useEffect(() => { setPeriod(params.period); }, [params.period]);
+
+  // Keep the address in step with the month so a refresh or a shared link opens the same month.
+  function selectMonth(month: string) {
+    if (!month) return;
+    setPeriod(month);
+    window.history.replaceState(null, "", `/settlement/${month}`);
+    if (authenticated) void load(month);
+  }
 
   useEffect(() => {
     fetch(`${API_BASE}/settlement/months`)
@@ -59,21 +71,40 @@ export default function SettlementPage({ params }: { params: { period: string } 
       const response = await fetch(`${API_BASE}/settlement/${encodeURIComponent(period)}/close`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({}) });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.detail ?? "월 마감에 실패했습니다.");
-      setData({ period_month: period, status: payload.status, snapshot: payload.snapshot });
+      await load(period);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "월 마감에 실패했습니다."); }
     finally { setBusy(false); }
   }
 
+  async function reopenMonth(event: React.FormEvent) {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      if (!reopenReason.trim()) throw new Error("마감 취소 사유를 입력하세요.");
+      const response = await fetch(`${API_BASE}/settlement/${encodeURIComponent(period)}/reopen`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ admin_password: adminPassword, reason: reopenReason }) });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(response.status === 403 ? "관리자 비밀번호가 올바르지 않습니다. (정산 비밀번호로는 취소할 수 없습니다)" : payload.detail ?? "마감 취소에 실패했습니다.");
+      setAdminPassword(""); setReopenReason("");
+      await load(period);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "마감 취소에 실패했습니다."); }
+    finally { setBusy(false); }
+  }
+
+  const monthIndex = months.indexOf(period);
+  const previousMonth = monthIndex > 0 ? months[monthIndex - 1] : "";
+  const nextMonth = monthIndex >= 0 && monthIndex < months.length - 1 ? months[monthIndex + 1] : "";
+  const statusLabel = data?.status === "closed" ? "마감 완료" : data?.status === "review" ? "마감 취소됨 · 검토 중" : "마감 전";
   const snapshot = data?.snapshot;
   return <main className="settlement-shell">
-    <header className="settlement-header"><div><p className="eyebrow">OMG SETTLEMENT · SERVER PROTECTED</p><h1>월 정산</h1><p className="subtitle">원 금액 기준 · 세금 미계산 · 이벤트 버전 추적</p></div><span className={`settlement-status ${data?.status === "closed" ? "closed" : "draft"}`}>{data?.status === "closed" ? "마감 완료" : "마감 전"}</span></header>
-    {!authenticated ? <section className="settlement-card auth-card"><h2>정산 담당자 인증</h2><p>비밀번호는 서버에서만 검증되며 브라우저에 저장되지 않습니다.</p><form onSubmit={authenticate}><label htmlFor="settlement-password">정산 비밀번호</label><input id="settlement-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required /><button type="submit" disabled={busy}>{busy ? "확인 중…" : "인증하고 조회"}</button></form>{error && <div className="notice error" role="alert">{error}</div>}</section> : <>
-      <section className="settlement-toolbar"><label htmlFor="settlement-month">정산 월</label><select id="settlement-month" value={period} onChange={event => { setPeriod(event.target.value); load(event.target.value); }}>{months.map(month => <option value={month} key={month}>{month}</option>)}</select><button type="button" onClick={() => load()} disabled={busy}>새로고침</button></section>
+    <header className="settlement-header"><div><p className="eyebrow">OMG SETTLEMENT · SERVER PROTECTED</p><h1>월 정산</h1><p className="subtitle">원 금액 기준 · 세금 미계산 · 이벤트 버전 추적</p></div><span className={`settlement-status ${data?.status === "closed" ? "closed" : "draft"}`}>{statusLabel}</span></header>
+    {!authenticated ? <section className="settlement-card auth-card"><h2>정산 담당자 인증</h2><p>비밀번호는 서버에서만 검증되며 브라우저에 저장되지 않습니다.</p>{DEMO_PASSWORD ? <p className="demo-password">정산 데모 비밀번호: <code>{DEMO_PASSWORD}</code> (관리자 비밀번호와 다릅니다)</p> : null}<form onSubmit={authenticate}><label htmlFor="settlement-password">정산 비밀번호</label><input id="settlement-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required /><button type="submit" disabled={busy}>{busy ? "확인 중…" : "인증하고 조회"}</button></form>{error && <div className="notice error" role="alert">{error}</div>}</section> : <>
+      <section className="settlement-toolbar"><label htmlFor="settlement-month">정산 월</label><select id="settlement-month" value={period} onChange={event => selectMonth(event.target.value)}>{months.map(month => <option value={month} key={month}>{month}</option>)}</select><div className="month-nav"><button type="button" onClick={() => selectMonth(previousMonth)} disabled={busy || !previousMonth}>← 이전 달</button><button type="button" onClick={() => selectMonth(nextMonth)} disabled={busy || !nextMonth}>다음 달 →</button></div><button type="button" onClick={() => load()} disabled={busy}>새로고침</button></section>
       {error && <div className="notice error" role="alert">{error}</div>}
-      {data?.review_agent && <section className="settlement-card review-agent-card" aria-label="정산 검토 에이전트"><div className="section-heading"><h2>정산 검토 에이전트</h2><span className="badge category">출처: {data.review_agent.source}</span></div><ul>{data.review_agent.lines.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul>{data.review_agent.caught_error && <p className="notice error">caught_error: {data.review_agent.caught_error} · 규칙 기반 요약으로 대체</p>}</section>}
+      {data?.review_agent && <section className="settlement-card review-agent-card" aria-label="정산 검토 에이전트"><div className="section-heading"><h2>정산 검토 에이전트</h2><span className="badge category">출처: {data.review_agent.source}</span></div><ul>{data.review_agent.lines.map((line, index) => <li key={`${line}-${index}`}>{line}</li>)}</ul>{data.review_agent.caught_error && <p className="notice error">caught_error: {data.review_agent.caught_error} · 규칙 기반 요약으로 대체{data.review_agent.rejected_numbers?.length ? <small>근거 없는 숫자: {data.review_agent.rejected_numbers.join(", ")}</small> : null}</p>}</section>}
       {!snapshot && <section className="notice" role="status"><strong>아직 마감되지 않은 월입니다</strong><p>정산 입력을 확인한 뒤 월 마감을 실행하세요.</p></section>}
       {snapshot && <SettlementSummary snapshot={snapshot} />}
       {snapshot?.post_close_changed && <div className="notice error" role="alert">마감 후 변경</div>}
+      {data?.status === "closed" && <form className="settlement-card reopen-form" onSubmit={reopenMonth} aria-label="마감 취소"><div><h2>마감 취소</h2><p>관리자만 취소할 수 있고, 이전 마감본과 사유는 이력으로 남습니다.</p></div><label htmlFor="reopen-password">관리자 비밀번호</label><input id="reopen-password" type="password" autoComplete="current-password" value={adminPassword} onChange={event => setAdminPassword(event.target.value)} required /><label htmlFor="reopen-reason">취소 사유</label><input id="reopen-reason" value={reopenReason} onChange={event => setReopenReason(event.target.value)} placeholder="예: 확인 필요 항목 정리 후 재마감" required /><button type="submit" disabled={busy}>{busy ? "처리 중…" : "마감 취소"}</button></form>}
+      {(data?.close_history ?? []).length > 0 && <section className="settlement-card" aria-label="마감 이력"><h2>마감 이력 {data?.close_history?.length}회 취소</h2><ul className="close-history">{data?.close_history?.map((item, index) => <li key={`${item.reopened_at}-${index}`}>{item.closed_at?.slice(0, 16).replace("T", " ") ?? "?"} 마감 → {item.reopened_at?.slice(0, 16).replace("T", " ")} 취소 ({item.reopened_by ?? "관리자"}): {item.reason}{item.total_amount_manwon != null ? ` · 당시 총액 ${won(item.total_amount_manwon)}` : ""}</li>)}</ul></section>}
       {data?.status !== "closed" && <form className="settlement-card close-form" onSubmit={closeMonth}><div><h2>월 마감 승인</h2><p>서버가 동기화된 캘린더를 다시 계산해 이벤트 버전과 함께 저장합니다.</p></div><button type="submit" disabled={busy}>{busy ? "처리 중…" : "월 마감"}</button></form>}
     </>}
   </main>;

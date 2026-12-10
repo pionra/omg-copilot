@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
@@ -6,6 +7,17 @@ from app.main import _sync_store, app
 from app.models import CalendarEvent, SupplementLink, SupplementRequest
 from app.supplements import build_change_proposal
 from app.sync import CALENDAR_ID, FixtureCalendarSource, SyncService
+
+ADMIN = {"admin_password": "admin-secret"}
+
+
+@pytest.fixture(autouse=True)
+def _admin_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADMIN_PASSWORD", "admin-secret")
+
+
+def _link(event_id: str) -> dict[str, str]:
+    return {"event_id": event_id, "stage": "intake", **ADMIN}
 
 
 def _client_with_fixture() -> TestClient:
@@ -71,7 +83,9 @@ def test_supplement_link_preview_then_approval_preserves_raw_and_never_writes_ca
                     delete(SupplementRequest).where(SupplementRequest.id.in_(request_ids))
                 )
 
-    link = client.post("/supplement/links", json={"event_id": event_id, "stage": "operations"})
+    link = client.post(
+        "/supplement/links", json={"event_id": event_id, "stage": "operations", **ADMIN}
+    )
     assert link.status_code == 201
     token = link.json()["token"]
     assert token and token not in link.json()["token_hash"]
@@ -117,7 +131,7 @@ def test_invalid_and_expired_supplement_links_are_rejected() -> None:
     assert client.get("/supplement/not-a-valid-link").status_code == 404
 
     event_id = _sync_store.load().events[1]["id"]
-    link = client.post("/supplement/links", json={"event_id": event_id, "stage": "intake"})
+    link = client.post("/supplement/links", json=_link(event_id))
     token = link.json()["token"]
     from app.supplements import expire_link_for_test
 
@@ -130,8 +144,8 @@ def test_invalid_and_expired_supplement_links_are_rejected() -> None:
 def test_valid_link_is_reused_and_legacy_event_id_redirects() -> None:
     client = _client_with_fixture()
     event_id = _sync_store.load().events[3]["id"]
-    first = client.post("/supplement/links", json={"event_id": event_id, "stage": "intake"})
-    second = client.post("/supplement/links", json={"event_id": event_id, "stage": "intake"})
+    first = client.post("/supplement/links", json=_link(event_id))
+    second = client.post("/supplement/links", json=_link(event_id))
     assert first.status_code == second.status_code == 201
     assert first.json()["token"] == second.json()["token"]
 
@@ -143,7 +157,7 @@ def test_valid_link_is_reused_and_legacy_event_id_redirects() -> None:
 def test_preview_requires_nonempty_text_and_does_not_approve() -> None:
     client = _client_with_fixture()
     event_id = _sync_store.load().events[2]["id"]
-    token = client.post("/supplement/links", json={"event_id": event_id}).json()["token"]
+    token = client.post("/supplement/links", json={"event_id": event_id, **ADMIN}).json()["token"]
 
     response = client.post(f"/supplement/{token}/preview", json={"raw_text": "  "})
     assert response.status_code == 422
@@ -153,7 +167,7 @@ def test_preview_requires_nonempty_text_and_does_not_approve() -> None:
 def test_supplement_payload_masks_contacts_without_sending_mail() -> None:
     client = _client_with_fixture()
     event_id = _sync_store.load().events[2]["id"]
-    token = client.post("/supplement/links", json={"event_id": event_id}).json()["token"]
+    token = client.post("/supplement/links", json={"event_id": event_id, **ADMIN}).json()["token"]
     raw_text = "장소: 서울\n연락처: alice@" + "private.example / 010-" + "4124-4220"
 
     preview = client.post(f"/supplement/{token}/preview", json={"raw_text": raw_text})

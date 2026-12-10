@@ -49,6 +49,7 @@ export default function TryPage() {
   const [tryStatus, setTryStatus] = useState<TryStatus | null>(null);
   const [statusError, setStatusError] = useState("");
   const [showJson, setShowJson] = useState(false);
+  const [linkError, setLinkError] = useState("");
   const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }));
   const previewEvent = async () => {
     setError(""); setMessage("");
@@ -72,6 +73,17 @@ export default function TryPage() {
     }
     setTryStatus(null); setStatusError(""); setEventId(payload.event_id);
     setMessage(`${payload.status ?? "동기화 대기 중"} · 캘린더에 추가했습니다 · event_id ${payload.event_id}`);
+  };
+  // Demo backup: open the same supplement link the mail carries, without waiting for mail.
+  const openSupplementLink = async () => {
+    if (!eventId) return;
+    setLinkError("");
+    try {
+      const response = await fetch(apiUrl(`/try/calendar/${encodeURIComponent(eventId)}/supplement-link`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ admin_password: password }) });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(response.status === 403 ? "관리자 비밀번호가 필요합니다." : payload.detail ?? `HTTP ${response.status}`);
+      window.open(payload.path, "_blank", "noopener");
+    } catch (reason) { setLinkError(reason instanceof Error ? reason.message : "보완 링크를 열 수 없습니다."); }
   };
   useEffect(() => {
     if (!eventId) return;
@@ -101,7 +113,7 @@ export default function TryPage() {
       <label htmlFor="try-password">관리자 비밀번호 (캘린더 추가 시 필요)</label><input id="try-password" type="password" value={password} onChange={event => setPassword(event.target.value)} />
       {error && <p className="notice error" role="alert">{error}</p>}{message && <p className="notice success" role="status">{message}</p>}
       {tryStatus && <section className="detail-card" aria-label="캘린더 처리 상태"><h2>캘린더 처리 상태</h2><p data-testid="try-status-top">현재 단계: {tryStatus.status ?? "확인 중"}</p></section>}
-      {tryStatus && <section className="detail-card" aria-label="현재 처리 단계"><p data-testid="try-status-bottom">현재 단계: {tryStatus.status ?? "확인 중"}</p>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{tryStatus.htmlLink && <p><a href={tryStatus.htmlLink}>Calendar 이벤트 열기</a></p>}{tryStatus.mail_unnecessary_reason && <p>메일 불필요: {tryStatus.mail_unnecessary_reason}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
+      {tryStatus && <section className="detail-card" aria-label="현재 처리 단계"><p data-testid="try-status-bottom">현재 단계: {tryStatus.status ?? "확인 중"}</p>{tryStatus.inserted_at && <p>들어온 시각: {tryStatus.inserted_at}</p>}{tryStatus.htmlLink && <p><a href={tryStatus.htmlLink}>Calendar 이벤트 열기</a></p>}{tryStatus.mail_unnecessary_reason && <p>메일 불필요: {tryStatus.mail_unnecessary_reason}</p>}{tryStatus.status === "메일" && <p><button type="button" className="secondary-button" onClick={() => void openSupplementLink()}>보완 링크 열기 (메일과 같은 링크)</button></p>}{linkError && <p className="notice error" role="alert">{linkError}</p>}{statusError && <p className="notice error" role="alert">{statusError}</p>}</section>}
       {!tryStatus && statusError && <p className="notice error" role="alert">처리 상태를 불러오지 못했습니다: {statusError}</p>}
     </section>
     {preview && <section className="detail-card" aria-label="정형화 미리보기"><div className="section-heading"><h2>정형화 결과</h2><button type="button" className="secondary-button" onClick={() => setShowJson(value => !value)}>{showJson ? "카드 보기" : "JSON 보기"}</button></div>{showJson ? <pre>{JSON.stringify(preview, null, 2)}</pre> : <><p>분류 출처: {preview.source ?? "rules"}</p><div className="normalized-grid">{Object.entries(preview.normalized ?? {}).filter(([key]) => key in SPEC_FIELD_LABELS).map(([key, value]) => { const details = evidenceDetails(preview.evidence?.[key], preview.source ?? "rules"); const confidence = preview.confidence?.[key] ?? details.confidence; return <div className="field-card" key={key}><strong>{SPEC_FIELD_LABELS[key]}</strong><span>{displayValue(value)}</span><small>근거: {details.evidence}</small><em>신뢰도: {String(confidence)}</em><small>출처: {details.source}</small></div>; })}</div><h3>누락 목록</h3>{preview.missing?.length ? <ul>{preview.missing.map((item, index) => <li key={index}>{typeof item === "object" ? JSON.stringify(item) : String(item)}</li>)}</ul> : <p>누락 없음</p>}</>}</section>}

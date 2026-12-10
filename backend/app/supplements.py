@@ -93,9 +93,14 @@ def build_change_proposal(
         ]
         after["location"] = ".".join(parts)
         evidence.append("인원·만원 금액을 위치 표준 표기로 변환")
-    elif isinstance(location, str) and location.strip():
-        after["location"] = location.strip()
-        evidence.append("장소 라벨을 위치 필드로 변환")
+    if isinstance(location, str) and location.strip():
+        # SPEC v1.9: the venue is the first description line; the location
+        # column holds people and pay, so a venue never goes there.
+        venue = location.strip()
+        lines = after["description"].splitlines()
+        if not lines or lines[0].strip() != venue:
+            after["description"] = "\n".join([venue, *lines]).strip()
+            evidence.append("장소 라벨을 설명 첫 줄(장소)로 추가")
 
     description_lines: list[str] = []
     labels = (("세팅", "세팅일"), ("공연", "공연일"), ("카메라", "카메라"), ("견적", "견적"))
@@ -116,6 +121,7 @@ def build_change_proposal(
         after["description"] = f"{existing}\n{suffix}".strip() if existing else suffix
 
     field_status = "needs_confirmation" if uncertain else "pending"
+    route, route_reasons = approval_route(before, after, raw_text, uncertain=uncertain)
     plan = {
         field: {
             "before": before[field],
@@ -136,7 +142,39 @@ def build_change_proposal(
         "input_original": raw_text,
         "inputter": inputter,
         "status": field_status,
+        "approval_route": route,
+        "approval_reasons": route_reasons,
     }
+
+
+_MONEY = re.compile(r"\d+\s*(?:만|원)|견적|부가세|금액|인건비")
+_PEOPLE = re.compile(r"카메라|cam\s*\d|감독|TD|td|PM|pm|보조|달리|인원|명")
+
+
+def approval_route(
+    before: dict[str, str], after: dict[str, str], raw_text: str, *, uncertain: bool
+) -> tuple[str, list[str]]:
+    """Policy (가): money or people changes wait for an administrator.
+
+    Everything else (venue, dates, notes) is written right after the person in
+    charge confirms the preview.  When in doubt the item goes to the queue.
+    """
+    reasons: list[str] = []
+    if uncertain:
+        reasons.append("'확인 필요'가 남아 있음")
+    if before.get("location", "") != after.get("location", ""):
+        reasons.append("위치 칸(인원·금액) 변경")
+    if _MONEY.search(raw_text):
+        reasons.append("금액 관련 내용 포함")
+    if _PEOPLE.search(raw_text):
+        reasons.append("인원 관련 내용 포함")
+    if before.get("summary", "") != after.get("summary", ""):
+        reasons.append("제목(PM·TD 표기) 변경")
+    old_lines = before.get("description", "").splitlines()
+    new_lines = after.get("description", "").splitlines()
+    if [line for line in old_lines if line not in new_lines]:
+        reasons.append("기존 줄 수정·삭제")
+    return ("manual" if reasons else "auto"), reasons
 
 
 def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
@@ -416,11 +454,12 @@ def approve(
         )
         if source is None:
             raise HTTPException(status_code=409, detail="event version not found")
+        auto = proposal.get("approval_route") == "auto"
         queue = ConfirmationQueue(session).enqueue(
             request.calendar_event_id,
             source.id,
             proposal,
-            reason="보완 입력 승인 대기",
+            reason="보완 입력 자동 반영" if auto else "보완 입력 승인 대기",
         )
         request.status = (
             "needs_confirmation"
@@ -437,7 +476,13 @@ def approve(
         session.commit()
         result = _payload(request, raw_event)
         result["calendar_writeback"] = False
-        result["message"] = "관리자 확인 후 캘린더에 반영됩니다"
+        result["approval_route"] = proposal.get("approval_route")
+        result["approval_reasons"] = proposal.get("approval_reasons", [])
+        result["message"] = (
+            "캘린더에 바로 반영합니다"
+            if proposal.get("approval_route") == "auto"
+            else "관리자 확인 후 캘린더에 반영됩니다"
+        )
         return result
 
 

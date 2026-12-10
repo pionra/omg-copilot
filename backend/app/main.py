@@ -18,6 +18,7 @@ from sqlalchemy import or_, select
 
 from .agents.analysis import analyze_event, is_manually_normalized
 from .agents.settlement_review import SettlementReviewAgent
+from .contact_mask import mask_text
 from .db import SessionLocal, database_is_reachable, engine
 from .external_limits import calendar_write_limiter
 from .graph import build_graph
@@ -307,6 +308,7 @@ class SyncRequest(BaseModel):
 
 class SupplementLinkRequest(BaseModel):
     event_id: str
+    admin_password: str = ""
     stage: Literal["intake", "td_assignment", "operations", "technical", "change_management"] = (
         "intake"
     )
@@ -323,6 +325,12 @@ class SettlementAuthRequest(BaseModel):
 
 class SettlementCloseRequest(BaseModel):
     items: list[dict[str, object]] = []
+
+
+class SettlementReopenRequest(BaseModel):
+    admin_password: str
+    reason: str
+    reopened_by: str = "관리자"
 
 
 class ConfirmationQueueRequest(BaseModel):
@@ -484,8 +492,42 @@ def settlement_auth(request: SettlementAuthRequest, response: Response) -> dict[
 
 
 @app.get("/settlement/months")
-def settlement_months_options() -> dict[str, list[str]]:
-    return {"months": list(allowed_settlement_months())}
+def settlement_months_options() -> dict[str, object]:
+    """Month list for the settlement index: status and event counts only, no money."""
+    from .models import SettlementPeriod
+
+    months = list(allowed_settlement_months())
+    try:
+        events = _sync_store.load().events
+    except FileNotFoundError:
+        events = []
+    counts: dict[str, int] = {}
+    for event in events:
+        start = event.get("start") or {}
+        day = str(start.get("date") or start.get("dateTime") or "")[:7]
+        if day:
+            counts[day] = counts.get(day, 0) + 1
+    with SessionLocal() as session:
+        periods = {
+            period.period_month: period
+            for period in session.scalars(select(SettlementPeriod))
+        }
+    overview = []
+    for month in months:
+        period = periods.get(month)
+        history = ((period.calculation_snapshot or {}).get("close_history") or []) if period else []
+        overview.append(
+            {
+                "month": month,
+                "status": period.status if period else "draft",
+                "event_count": counts.get(month, 0),
+                "closed_at": period.closed_at.isoformat()
+                if period and period.closed_at and period.status == "closed"
+                else None,
+                "reopen_count": len(history),
+            }
+        )
+    return {"months": months, "overview": overview}
 
 
 @app.get("/settlement/{period_month}")
@@ -559,9 +601,18 @@ def settlement_period(period_month: str, request: Request) -> dict[str, object]:
                     }
             except FileNotFoundError:
                 pass
-        review = SettlementReviewAgent().review(snapshot)
+        review = SettlementReviewAgent().review(
+            {key: value for key, value in snapshot.items() if key != "close_history"}
+        )
+        history = (
+            ((period.calculation_snapshot or {}).get("close_history") or []) if period else []
+        )
         return {
             "period_month": period_month,
+            "close_history": [
+                {key: value for key, value in item.items() if key != "snapshot"}
+                for item in history
+            ],
             "status": period.status if period else "draft",
             "snapshot": snapshot,
             "review_agent": review,
@@ -597,11 +648,17 @@ def close_settlement(
         period = session.query(SettlementPeriod).filter_by(period_month=period_month).one_or_none()
         if period is not None and period.status == "closed":
             raise HTTPException(status_code=409, detail="settlement month is already closed")
+        history = (
+            list((period.calculation_snapshot or {}).get("close_history") or [])
+            if period is not None
+            else []
+        )
         if period is None:
             period = SettlementPeriod(period_month=period_month, status="closed")
             session.add(period)
         else:
             period.status = "closed"
+        snapshot = {**snapshot, "close_history": history}
         period.calculation_snapshot = snapshot
         period.closed_at = datetime.now(UTC)
         session.flush()
@@ -609,7 +666,53 @@ def close_settlement(
             "status": "closed",
             "period_id": period.id,
             "snapshot": snapshot,
-            "review_agent": SettlementReviewAgent().review(snapshot),
+            "review_agent": SettlementReviewAgent().review(
+                {key: value for key, value in snapshot.items() if key != "close_history"}
+            ),
+        }
+
+
+@app.post("/settlement/{period_month}/reopen")
+def reopen_settlement(period_month: str, payload: SettlementReopenRequest) -> dict[str, object]:
+    """Undo a month close: administrator only, reason required, history kept."""
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="reopen reason is required")
+    try:
+        validate_settlement_month(period_month)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from .models import SettlementPeriod
+
+    with SessionLocal.begin() as session:
+        period = session.scalar(
+            select(SettlementPeriod).where(SettlementPeriod.period_month == period_month)
+        )
+        if period is None or period.status != "closed":
+            raise HTTPException(status_code=409, detail="settlement month is not closed")
+        previous = dict(period.calculation_snapshot or {})
+        history = list(previous.pop("close_history", None) or [])
+        history.append(
+            {
+                "closed_at": period.closed_at.isoformat() if period.closed_at else None,
+                "reopened_at": datetime.now(UTC).isoformat(),
+                "reopened_by": payload.reopened_by[:100],
+                "reason": reason[:500],
+                "total_amount_manwon": previous.get("total_amount_manwon"),
+                "quote_total_manwon": previous.get("quote_total_manwon"),
+                "snapshot": previous,
+            }
+        )
+        period.status = "review"
+        period.closed_at = None
+        # Keep the old close inside history; the live view recalculates while reopened.
+        period.calculation_snapshot = {"close_history": history}
+        return {
+            "status": "review",
+            "period_month": period_month,
+            "reopen_count": len(history),
         }
 
 
@@ -636,14 +739,44 @@ def _queue_payload(item: ConfirmationQueueItem) -> dict[str, object]:
 
 
 @app.get("/confirmation-queue")
-def confirmation_queue() -> dict[str, object]:
+def confirmation_queue(scope: Literal["pending", "all"] = "pending") -> dict[str, object]:
     with SessionLocal() as session:
-        items = ConfirmationQueue(session).list_pending()
-        return {
-            "status": "success",
-            "count": len(items),
-            "items": [_queue_payload(item) for item in items],
-        }
+        queue = ConfirmationQueue(session)
+        items = queue.list_pending() if scope == "pending" else queue.list_all()
+        payload = []
+        for item in items:
+            row = _queue_payload(item)
+            event = session.get(CalendarEvent, item.calendar_event_id)
+            changes = item.proposed_changes or {}
+            row.update(
+                {
+                    "event_title": event.raw_title if event else None,
+                    "event_start": event.raw_start.isoformat()
+                    if event and event.raw_start
+                    else None,
+                    "google_event_id": event.google_event_id if event else None,
+                    "change_plan": {
+                        field: {
+                            "before": mask_text(str(plan.get("before", ""))),
+                            "after": mask_text(str(plan.get("after", ""))),
+                        }
+                        for field, plan in (changes.get("change_plan") or {}).items()
+                        if isinstance(plan, dict) and plan.get("before") != plan.get("after")
+                    },
+                    "input_original": mask_text(str(changes.get("input_original", ""))),
+                    "inputter": changes.get("inputter"),
+                    "approval_route": changes.get("approval_route"),
+                    "approval_reasons": changes.get("approval_reasons", []),
+                    "source": "입력 비서"
+                    if changes.get("input_assistant")
+                    else ("보완 링크" if "change_plan" in changes else "에이전트 제안"),
+                    "approved_by": item.approved_by,
+                    "approved_at": item.approved_at.isoformat() if item.approved_at else None,
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+            )
+            payload.append(row)
+        return {"status": "success", "count": len(payload), "items": payload}
 
 
 @app.post("/confirmation-queue", status_code=201)
@@ -670,6 +803,15 @@ def create_confirmation_queue(payload: ConfirmationQueueRequest) -> dict[str, ob
 def approve_confirmation_queue(
     queue_id: str, payload: ConfirmationApprovalRequest
 ) -> dict[str, object]:
+    return _write_queue_item(
+        queue_id, admin_password=payload.admin_password, approved_by=payload.approved_by
+    )
+
+
+def _write_queue_item(
+    queue_id: str, *, admin_password: str | None, approved_by: str
+) -> dict[str, object]:
+    """Write one queue item; ``admin_password=None`` means policy (가) auto route."""
     with SessionLocal() as session:
         item = session.get(ConfirmationQueueItem, queue_id)
         if item is None:
@@ -692,13 +834,15 @@ def approve_confirmation_queue(
         else:
             writer = GoogleCalendarWriter(GoogleCalendarSource().service, CALENDAR_ID)
         try:
-            result = CalendarWritebackService(
+            service = CalendarWritebackService(
                 session, writer, limiter=calendar_write_limiter()
-            ).approve(
-                queue_id,
-                admin_password=payload.admin_password,
-                approved_by=payload.approved_by,
             )
+            if admin_password is None:
+                result = service.approve_automatic(queue_id, approved_by=approved_by)
+            else:
+                result = service.approve(
+                    queue_id, admin_password=admin_password, approved_by=approved_by
+                )
         except PermissionError as exc:
             raise HTTPException(
                 status_code=403, detail="administrator authentication failed"
@@ -758,8 +902,39 @@ def decide_confirmation_queue(
 
 @app.post("/supplement/links", status_code=201)
 def create_supplement_link(request: SupplementLinkRequest) -> dict[str, object]:
+    # Policy (가) lets a link holder write safe fields, so minting links is admin-only.
+    if not admin_password_matches(request.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
     event = _supplement_event(request.event_id)
     return create_link(event, request.stage)
+
+
+class TrySupplementLinkRequest(BaseModel):
+    admin_password: str
+
+
+@app.post("/try/calendar/{event_id}/supplement-link")
+def try_supplement_link(event_id: str, payload: TrySupplementLinkRequest) -> dict[str, object]:
+    """Demo backup: open the same link the mail carries, only for /try test events."""
+    if not admin_password_matches(payload.admin_password):
+        raise HTTPException(status_code=403, detail="administrator authentication failed")
+    with SessionLocal() as session:
+        event = session.scalar(
+            select(CalendarEvent).where(CalendarEvent.google_event_id == event_id)
+        )
+        source = ((event.raw_extended_properties or {}).get("private") or {}).get(
+            "omg_source"
+        ) if event else None
+        if event is None or source != "/try":
+            raise HTTPException(status_code=404, detail="try event not found")
+        # Reuse the stage the mailed link used so the same token comes back.
+        mailed_stage = session.scalar(
+            select(SupplementRequest.stage)
+            .where(SupplementRequest.calendar_event_id == event.id)
+            .order_by(SupplementRequest.created_at.desc())
+        )
+    link = create_link(_supplement_event(event_id), mailed_stage or "intake")
+    return {"event_id": event_id, "token": link["token"], "path": f"/supplement/{link['token']}"}
 
 
 @app.get("/supplement/{token}")
@@ -787,7 +962,21 @@ def preview_supplement_input(token: str, request: SupplementTextRequest) -> dict
 @app.post("/supplement/{token}/approve")
 def approve_supplement_input(token: str, request: SupplementTextRequest) -> dict[str, object]:
     event = _supplement_event_from_request(token)
-    return approve_supplement(token, event, request.raw_text, inputter=request.inputter)
+    result = approve_supplement(token, event, request.raw_text, inputter=request.inputter)
+    if result.get("approval_route") == "auto" and result.get("queue_id"):
+        written = _write_queue_item(
+            str(result["queue_id"]),
+            admin_password=None,
+            approved_by=f"자동 반영(담당자 확인: {request.inputter})",
+        )
+        result["auto_write"] = written
+        if written.get("status") == "written":
+            result["status"] = "approved"
+            result["calendar_writeback"] = True
+            result["message"] = "캘린더에 반영했습니다"
+        else:
+            result["message"] = "자동 반영에 실패해 관리자 확인 큐로 넘겼습니다"
+    return result
 
 
 @app.post("/try/preview")

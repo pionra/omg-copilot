@@ -27,7 +27,7 @@ test("supplement page uses the connected backend rewrite", async ({ page }) => {
   const snapshot = await snapshotResponse.json();
   const eventId = snapshot.events[0].id as string;
   const linkResponse = await page.request.post("/api/supplement/links", {
-    data: { event_id: eventId, stage: "operations" },
+    data: { event_id: eventId, stage: "operations", admin_password: process.env.ADMIN_PASSWORD || "ops-secret" },
   });
   expect(linkResponse.status()).toBe(201);
   const { token } = await linkResponse.json();
@@ -42,6 +42,7 @@ test("supplement page uses the connected backend rewrite", async ({ page }) => {
   await page.getByRole("button", { name: "파싱 미리보기" }).click();
   await expect(page.getByRole("heading", { name: "파싱 미리보기" })).toBeVisible();
   await page.getByRole("button", { name: "승인" }).click();
-  await expect(page.getByText("관리자 확인 후 캘린더에 반영됩니다")).toBeVisible();
+  // Policy (가): a venue-only supplement is written without an administrator.
+  await expect(page.getByText("캘린더에 반영했습니다")).toBeVisible();
   expect(consoleErrors).toEqual([]);
 });

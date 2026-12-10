@@ -114,6 +114,15 @@ class ConfirmationQueue:
         self.session.flush()
         return item
 
+    def list_all(self, limit: int = 100) -> list[ConfirmationQueueItem]:
+        return list(
+            self.session.scalars(
+                select(ConfirmationQueueItem)
+                .order_by(ConfirmationQueueItem.created_at.desc())
+                .limit(limit)
+            )
+        )
+
     def list_pending(self) -> list[ConfirmationQueueItem]:
         return list(
             self.session.scalars(
@@ -158,6 +167,19 @@ class CalendarWritebackService:
         item = self.session.get(ConfirmationQueueItem, queue_id)
         if item is None:
             raise KeyError("confirmation queue item not found")
+        if item.status == "written":
+            return self._result(item)
+        if item.status not in {"pending", "write_failed"}:
+            raise ValueError("confirmation queue item is not approvable")
+        return self._write(item, approved_by)
+
+    def approve_automatic(self, queue_id: str, *, approved_by: str) -> WritebackResult:
+        """Write an item policy (가) marked safe; money/people items never pass."""
+        item = self.session.get(ConfirmationQueueItem, queue_id)
+        if item is None:
+            raise KeyError("confirmation queue item not found")
+        if item.proposed_changes.get("approval_route") != "auto":
+            raise PermissionError("item requires administrator approval")
         if item.status == "written":
             return self._result(item)
         if item.status not in {"pending", "write_failed"}:
