@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -100,3 +102,45 @@ def test_reset_demo_skips_missing_ics_but_recreates_database(tmp_path: Path) -> 
     assert "skipped calendar restore" in result.stdout
     assert "imported 2000 fixture events" in result.stdout
     assert db_path.is_file()
+
+
+def test_reset_preserves_operational_history_and_records_each_run(tmp_path: Path) -> None:
+    db_path = tmp_path / "history.sqlite"
+    snapshot_path = ROOT / "fixtures/calendar_snapshot_2026-11-21.json"
+    first_event = json.loads(snapshot_path.read_text())[0]
+    seed = """
+from datetime import datetime, timezone
+from app.db import engine
+from app.migrations import upgrade
+from app.models import AgentRun, AgentRunStep, CalendarEvent, CalendarSource, OpsRun
+from sqlalchemy.orm import Session
+upgrade(engine)
+now = datetime.now(timezone.utc)
+with Session(engine) as s:
+    source = CalendarSource(google_calendar_id='fixture-calendar', display_name='seed', source_kind='fixture', is_write_allowed=False)
+    s.add(source); s.flush()
+    event = CalendarEvent(calendar_source_id=source.id, google_event_id=EVENT_ID, ical_uid=EVENT_ID, google_etag='seed', raw_start=now, raw_end=now, raw_title='seed event')
+    s.add(event); s.flush()
+    s.add(OpsRun(id='ops-seed', run_type='ops_briefing', trigger_type='manual', status='success', started_at=now, finished_at=now, briefing='keep me', result={'detail': 'preserve'}))
+    s.add(AgentRun(id='agent-seed', agent_name='collector_parser', trigger_type='manual', calendar_event_id=event.id, status='success', started_at=now, finished_at=now, output_summary={'detail': 'keep me'}))
+    s.add(AgentRunStep(id='step-seed', agent_run_id='agent-seed', step_name='parse', status='success', started_at=now, finished_at=now, detail={'detail': 'keep me'}))
+    s.commit()
+""".replace("EVENT_ID", repr(first_event["id"]))
+    env = os.environ.copy()
+    env.update({"OMG_DB_PATH": str(db_path), "TEST_ICS_ARCHIVE": str(tmp_path / "missing.ics"), "CALENDAR_SNAPSHOT_PATH": str(snapshot_path), "GOOGLE_CALENDAR_ID": "fixture-calendar", "PYTHONPATH": str(ROOT / "backend")})
+    subprocess.run([sys.executable, "-c", seed], cwd=ROOT, env=env, check=True)
+    command = [sys.executable, str(ROOT / "deploy/reset_demo.py")]
+    subprocess.run(command, cwd=ROOT, env=env, check=True, capture_output=True, text=True)
+    subprocess.run(command, cwd=ROOT, env=env, check=True, capture_output=True, text=True)
+
+    with sqlite3.connect(db_path) as conn:
+        ops = conn.execute("SELECT id, run_type, status, started_at, finished_at, briefing, result FROM ops_runs ORDER BY id").fetchall()
+        agent = conn.execute("SELECT id, calendar_event_id, status, output_summary FROM agent_runs WHERE id='agent-seed'").fetchone()
+        step = conn.execute("SELECT id, agent_run_id, detail FROM agent_run_steps WHERE id='step-seed'").fetchone()
+    assert len(ops) == 3
+    by_id = {row[0]: row for row in ops}
+    assert by_id['ops-seed'][:3] == ('ops-seed', 'ops_briefing', 'success')
+    assert sum(row[1] == 'demo_reset' and row[2] == 'success' for row in ops) == 2
+    assert all(by_id[row[0]][3] and by_id[row[0]][4] for row in ops if row[1] == 'demo_reset')
+    assert agent and agent[0] == 'agent-seed' and agent[1] and agent[2] == 'success' and 'keep me' in agent[3]
+    assert step and step[0] == 'step-seed' and step[1] == 'agent-seed' and 'keep me' in step[2]

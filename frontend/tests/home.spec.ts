@@ -96,7 +96,7 @@ test("renders structured evidence after normalization and board checks", async (
   await page.route("**/agent-runs?event_id=normalized", route => route.fulfill({ json: { runs: [] } }));
   await page.goto("/");
   await expect(page.getByText("확인 필요: venue · low_confidence · 신뢰도 0.60 · 원문 위치", { exact: true })).toBeVisible();
-  await page.screenshot({ path: "../docs/review/d26-captures/board-checks-after-fix.png", fullPage: true });
+  await page.screenshot({ path: "test-results/board-checks-after-fix.png", fullPage: true });
   await page.locator(".event-card").click();
   await expect(page.getByRole("heading", { name: "정형화 일정" })).toBeVisible();
   await expect(page.getByText("원문 위치", { exact: true })).toBeVisible();

@@ -135,6 +135,9 @@ ssh "$SERVER" 'sudo chown -R ubuntu:ubuntu /home/ubuntu/.cloudflared /home/ubunt
 ssh "$SERVER" 'sudo -u ubuntu REPO_URL=https://github.com/OWNER/REPOSITORY.git /home/ubuntu/omg-live/deploy/linux/update-live.sh'
 ssh "$SERVER" 'sudo cp /home/ubuntu/omg-live/systemd/*.service /etc/systemd/system/ && sudo cp /home/ubuntu/omg-live/systemd/*.timer /etc/systemd/system/ && sudo chmod 0755 /home/ubuntu/omg-live/deploy/linux/run-ops-briefing.sh && sudo systemctl daemon-reload'
 ssh "$SERVER" 'sudo systemctl enable --now omg-backend.service omg-frontend.service cloudflared.service omg-reset-demo.timer omg-ops-briefing.timer'
+ssh "$SERVER" 'sudo timedatectl status'
+ssh "$SERVER" 'sudo date --iso-8601=seconds'
+ssh "$SERVER" 'sudo systemctl list-timers omg-reset-demo.timer --no-pager'
 ssh "$SERVER" 'sudo systemctl list-timers omg-ops-briefing.timer --no-pager'
 ```
 
