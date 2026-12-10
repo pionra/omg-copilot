@@ -23,7 +23,11 @@ if [[ "$DRY_RUN" == "1" ]]; then
   printf 'dry-run: update %s from %s (master)\n' "$LIVE_ROOT" "$REPO_URL"
   printf '%s\n' 'dry-run: would run git fetch/reset or clone, uv sync, npm ci, NODE_OPTIONS=--max-old-space-size=768 npm run build'
   printf '%s\n' 'dry-run: would restart omg-backend.service and omg-frontend.service only after all build steps succeed'
-  printf '%s\n' 'dry-run: after update, install systemd/omg-ops-briefing.service and .timer, chmod the runner, daemon-reload, enable omg-ops-briefing.timer'
+  printf '%s\n' 'dry-run: sudo install briefing service and timer'
+  printf '%s\n' 'dry-run: sudo install omg-reset-demo.service and omg-reset-demo.timer'
+  printf '%s\n' 'dry-run: sudo chmod runner'
+  printf '%s\n' 'dry-run: sudo systemctl daemon-reload'
+  printf '%s\n' 'dry-run: sudo systemctl enable omg-ops-briefing.timer omg-reset-demo.timer'
   exit 0
 fi
 
@@ -32,7 +36,7 @@ if [[ -d "$LIVE_ROOT/.git" ]]; then
   run git -C "$LIVE_ROOT" checkout master
   run git -C "$LIVE_ROOT" reset --hard origin/master
 else
-  run install -d -o ubuntu -g ubuntu "$(dirname -- "$LIVE_ROOT")"
+  run sudo install -d -o ubuntu -g ubuntu "$(dirname -- "$LIVE_ROOT")"
   run git clone --branch master --single-branch "$REPO_URL" "$LIVE_ROOT"
 fi
 
@@ -42,13 +46,15 @@ run env NODE_OPTIONS=--max-old-space-size=768 npm run build --prefix "$LIVE_ROOT
 
 # Reinstall and enable the briefing timer on every real update. These
 # operations are idempotent and happen only after the build succeeds.
-run install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.service" /etc/systemd/system/omg-ops-briefing.service
-run install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.timer" /etc/systemd/system/omg-ops-briefing.timer
-run chmod 0755 "$LIVE_ROOT/deploy/linux/run-ops-briefing.sh"
-run systemctl daemon-reload
-run systemctl enable omg-ops-briefing.timer
+run sudo install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.service" /etc/systemd/system/omg-ops-briefing.service
+run sudo install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.timer" /etc/systemd/system/omg-ops-briefing.timer
+run sudo install -D -m 0644 "$LIVE_ROOT/systemd/omg-reset-demo.service" /etc/systemd/system/omg-reset-demo.service
+run sudo install -D -m 0644 "$LIVE_ROOT/systemd/omg-reset-demo.timer" /etc/systemd/system/omg-reset-demo.timer
+run sudo chmod 0755 "$LIVE_ROOT/deploy/linux/run-ops-briefing.sh"
+run sudo systemctl daemon-reload
+run sudo systemctl enable omg-ops-briefing.timer omg-reset-demo.timer
 
 # This is deliberately the last operation: a failed fetch, dependency install, or
 # build leaves the currently running services untouched.
-run systemctl restart omg-backend.service omg-frontend.service
+run sudo systemctl restart omg-backend.service omg-frontend.service
 printf 'live copy updated successfully: %s\n' "$LIVE_ROOT"

@@ -229,6 +229,35 @@ def test_settlement_review_accepts_commas_months_and_counts() -> None:
     assert bad["rejected_numbers"] == ["9999"]
 
 
+def test_settlement_review_sends_korean_boundary_fields_to_gpt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.agents.settlement_review import SettlementReviewAgent
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    captured: dict[str, str] = {}
+
+    def fake_chat_text(**kwargs: str) -> str:
+        captured.update(kwargs)
+        return "확인 필요 항목을 먼저 검토하세요."
+
+    monkeypatch.setattr("app.llm_openai.chat_text", fake_chat_text)
+    SettlementReviewAgent().review({
+        "period_month": "2026-12",
+        "total_amount_manwon": 100,
+        "quote_total_manwon": 300,
+        "by_person": {"선겸": 100},
+        "needs_review": [{"reason": "금액 확인"}],
+    })
+
+    assert "needs_review_count" not in captured["user"]
+    assert "person_count" not in captured["user"]
+    assert "by_person" not in captured["user"]
+    assert "quote_total_manwon" not in captured["user"]
+    assert "확인 필요 건수" in captured["user"]
+    assert "개인별 정산 금액" in captured["user"]
+    assert "견적 합계" in captured["user"]
+    assert "영어 내부 필드명" in captured["system"]
+
+
 def test_openrouter_key_switches_base_url_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import llm_openai
 

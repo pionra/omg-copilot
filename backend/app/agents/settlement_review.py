@@ -14,7 +14,8 @@ _SYSTEM = (
     "정산 담당자가 먼저 확인할 점을 한국어 3~5줄로 쓴다. 한 줄에 한 문장. "
     "숫자는 입력 JSON에 있는 숫자만 그대로 쓰고(천 단위 쉼표 없이) "
     "새로 계산하거나 합산하지 않는다. "
-    "건수가 필요하면 needs_review_count, person_count 값을 쓴다. "
+    "건수가 필요하면 입력에 있는 확인 필요 건수와 외주 인원 수를 그대로 쓴다. "
+    "영어 내부 필드명이나 영어 키를 답변에 사용하지 말고 한국어 설명만 사용한다. "
     "세금은 계산하지 않는다(세무사 처리)."
 )
 
@@ -126,16 +127,20 @@ class SettlementReviewAgent:
 
         if not openai_configured():
             return self.summarize(calculation)
+        # Keep the storage/API contract in English internally, but make the
+        # boundary sent to GPT a Korean, user-facing schema.
         compact = {
-            key: calculation.get(key)
-            for key in (
-                "period_month", "total_amount_manwon", "quote_total_manwon",
-                "labor_ratio_percent", "equipment_total_manwon", "vendor_total_manwon",
-                "by_person", "needs_review",
-            )
+            "정산 월": calculation.get("period_month"),
+            "총 정산액(만원)": calculation.get("total_amount_manwon"),
+            "견적 합계(만원)": calculation.get("quote_total_manwon"),
+            "견적 대비 인건비 비율(%)": calculation.get("labor_ratio_percent"),
+            "장비비 합계(만원)": calculation.get("equipment_total_manwon"),
+            "업체비 합계(만원)": calculation.get("vendor_total_manwon"),
+            "개인별 정산 금액(만원)": calculation.get("by_person"),
+            "확인 필요 항목": calculation.get("needs_review"),
+            "확인 필요 건수": len(calculation.get("needs_review") or []),
+            "외주 인원 수": len(calculation.get("by_person") or {}),
         }
-        compact["needs_review_count"] = len(calculation.get("needs_review") or [])
-        compact["person_count"] = len(calculation.get("by_person") or {})
         material = json.dumps(compact, ensure_ascii=False, sort_keys=True, default=str)
         key = hashlib.sha256(material.encode("utf-8")).hexdigest()
         if key in _REVIEW_CACHE:
@@ -145,8 +150,18 @@ class SettlementReviewAgent:
         except LLMUnavailable:
             result = self.summarize(calculation)
             result["caught_error"] = result.get("caught_error") or "llm_unavailable_rules_fallback"
+            result["error_message"] = "GPT를 사용할 수 없어 규칙 기반 요약으로 대체했습니다."
             return result
         result = self.summarize(calculation, text)
+        error_code = result.get("caught_error")
+        result["error_message"] = {
+            "llm_number_out_of_scope": (
+                "입력 계산에 없는 숫자가 포함되어 규칙 기반 요약으로 대체했습니다."
+            ),
+            "llm_summary_line_count_invalid": (
+                "요약 문장 수가 기준에 맞지 않아 규칙 기반 요약으로 대체했습니다."
+            ),
+        }.get(error_code) if isinstance(error_code, str) else None
         _REVIEW_CACHE[key] = dict(result)
         return result
 

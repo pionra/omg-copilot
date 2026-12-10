@@ -118,7 +118,12 @@ def _items(group: str) -> list[tuple[str, str | None]]:
             continue
         match = re.fullmatch(r"([^()\s]+)(?:\(([^()]*)\))?", token)
         if match:
-            result.append((match.group(1), match.group(2)))
+            name = match.group(1)
+            # A bare number in the location field is a day/address/other
+            # notation, never a person. Amounts remain valid in parentheses.
+            if name.isdigit():
+                continue
+            result.append((name, match.group(2)))
     return result
 
 

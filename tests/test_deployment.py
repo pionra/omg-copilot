@@ -77,6 +77,22 @@ def test_update_live_clones_master_and_runs_frontend_install_and_build(tmp_path:
     assert all(str(live / "frontend") in line for line in calls)
 
 
+def test_linux_update_dry_run_installs_both_demo_units_with_sudo() -> None:
+    script = (ROOT / "deploy" / "linux" / "update-live.sh").read_text()
+    result = subprocess.run(
+        ["bash", str(ROOT / "deploy" / "linux" / "update-live.sh")],
+        cwd=ROOT,
+        env={"DRY_RUN": "1", "OMG_ROOT": "/tmp/d32-test-live", "PATH": "/usr/bin:/bin"},
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert "sudo install" in result.stdout
+    assert "sudo systemctl daemon-reload" in result.stdout
+    assert "omg-reset-demo.service" in result.stdout
+    assert "omg-reset-demo.timer" in result.stdout
+
+
 def test_reset_demo_skips_missing_ics_but_recreates_database(tmp_path: Path) -> None:
     db_path = tmp_path / "demo.sqlite"
     missing_ics = tmp_path / "missing.ics"

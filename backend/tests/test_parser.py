@@ -140,6 +140,20 @@ def test_location_parser_preserves_raw_and_mixed_delimiters() -> None:
     ]
 
 
+def test_numeric_location_token_is_not_classified_as_a_person() -> None:
+    normalized = CalendarParser().parse({
+        "raw": {
+            "summary": "신혜선팬미팅중계-광",
+            "location": "27",
+            "start": {"date": "2026-12-12"},
+        }
+    })["normalized"]
+
+    assert normalized["pay"] == []
+    assert normalized["internal"] == []
+    assert all(item.get("name") != "27" for item in normalized["pay"])
+
+
 def test_golden_location_fields_subset() -> None:
     parser = CalendarParser()
     cases = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))["cases"]
