@@ -1431,7 +1431,9 @@ async def input_assistant_audio(
                 raw_audio, filename=audio.filename or "recording.webm"
             )
         else:
-            if not os.getenv("OPENAI_API_KEY"):
+            from .llm_openai import openai_configured
+
+            if not openai_configured():
                 raise RuntimeError("OpenAI speech recognition is not configured; use text input")
             from .llm_openai import LLMUnavailable
             from .llm_openai import transcribe as openai_transcribe
@@ -1494,7 +1496,9 @@ def input_assistant_preview(payload: InputAssistantPreviewRequest) -> dict[str, 
             else None
         )
     else:
-        key = os.getenv("OPENAI_API_KEY", "")
+        from .llm_openai import openai_configured
+
+        key = "configured" if openai_configured() else ""
         extractor = (
             OpenAIExtractionAdapter(key) if key else None
         )

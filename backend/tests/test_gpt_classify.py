@@ -173,3 +173,22 @@ def test_settlement_review_rejects_invented_numbers(monkeypatch: pytest.MonkeyPa
     )
     assert result["source"] == "규칙"
     assert result["caught_error"] == "llm_number_out_of_scope"
+
+
+def test_openrouter_key_switches_base_url_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import llm_openai
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    assert llm_openai.openai_configured()
+    assert llm_openai.provider_label() == "openrouter"
+    assert llm_openai._base_url() == "https://openrouter.ai/api/v1"
+    assert llm_openai.openai_model() == "openai/gpt-5.4-mini"
+    assert llm_openai._reasoning_kwargs("openai/gpt-5.4-mini") == {
+        "extra_body": {"reasoning": {"effort": "low"}}
+    }
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    assert llm_openai._base_url() is None
+    assert llm_openai.openai_model() == "gpt-5.4-mini"

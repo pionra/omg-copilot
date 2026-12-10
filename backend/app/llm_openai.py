@@ -18,22 +18,51 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "gpt-5.4-mini"
 DEFAULT_STT_MODEL = "gpt-4o-mini-transcribe"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_DEFAULT_MODEL = "openai/gpt-5.4-mini"
+OPENROUTER_DEFAULT_STT_MODEL = "openai/gpt-4o-transcribe"
 
 
 class LLMUnavailable(RuntimeError):
     """Raised when no key is configured or every attempt failed."""
 
 
+def _openrouter_key() -> str:
+    return os.getenv("OPENROUTER_API_KEY", "").strip()
+
+
+def using_openrouter() -> bool:
+    """OpenRouter is used when its key is set (OpenAI-compatible API, prepaid credits)."""
+    return bool(_openrouter_key())
+
+
+def _api_key() -> str:
+    return _openrouter_key() or os.getenv("OPENAI_API_KEY", "").strip()
+
+
+def _base_url() -> str | None:
+    explicit = os.getenv("OPENAI_BASE_URL", "").strip()
+    if explicit:
+        return explicit
+    return OPENROUTER_BASE_URL if using_openrouter() else None
+
+
 def openai_configured() -> bool:
-    return bool(os.getenv("OPENAI_API_KEY", "").strip())
+    return bool(_api_key())
 
 
 def openai_model() -> str:
-    return os.getenv("OPENAI_MODEL", "").strip() or DEFAULT_MODEL
+    default = OPENROUTER_DEFAULT_MODEL if using_openrouter() else DEFAULT_MODEL
+    return os.getenv("OPENAI_MODEL", "").strip() or default
 
 
 def stt_model() -> str:
-    return os.getenv("OPENAI_STT_MODEL", "").strip() or DEFAULT_STT_MODEL
+    default = OPENROUTER_DEFAULT_STT_MODEL if using_openrouter() else DEFAULT_STT_MODEL
+    return os.getenv("OPENAI_STT_MODEL", "").strip() or default
+
+
+def provider_label() -> str:
+    return "openrouter" if using_openrouter() else "openai"
 
 
 def _timeout() -> float:
@@ -44,19 +73,29 @@ def _timeout() -> float:
 
 
 def _client() -> Any:
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+    key = _api_key()
     if not key:
-        raise LLMUnavailable("OPENAI_API_KEY is not configured")
+        raise LLMUnavailable("OPENAI_API_KEY or OPENROUTER_API_KEY is not configured")
     from openai import OpenAI
 
-    return OpenAI(api_key=key, timeout=_timeout(), max_retries=0)
+    headers = {"X-Title": "OMG Copilot"} if using_openrouter() else None
+    return OpenAI(
+        api_key=key,
+        base_url=_base_url(),
+        timeout=_timeout(),
+        max_retries=0,
+        default_headers=headers,
+    )
 
 
 def _reasoning_kwargs(model: str) -> dict[str, Any]:
     # Reasoning models accept a low effort hint; classic chat models reject it.
-    if model.startswith(("gpt-5", "o3", "o4")):
-        return {"reasoning_effort": "low"}
-    return {}
+    name = model.split("/", 1)[-1]
+    if not name.startswith(("gpt-5", "o3", "o4")):
+        return {}
+    if using_openrouter():
+        return {"extra_body": {"reasoning": {"effort": "low"}}}
+    return {"reasoning_effort": "low"}
 
 
 def chat_json(
@@ -137,6 +176,8 @@ def chat_text(*, system: str, user: str, max_tokens: int = 800) -> str:
 
 
 def transcribe(audio: bytes, *, filename: str) -> str:
+    if using_openrouter():
+        return _openrouter_transcribe(audio, filename=filename)
     client = _client()
     try:
         result = client.audio.transcriptions.create(
@@ -146,3 +187,41 @@ def transcribe(audio: bytes, *, filename: str) -> str:
         log.warning("caught_error openai stt %s", type(exc).__name__)
         raise LLMUnavailable(f"OpenAI transcription failed: {type(exc).__name__}") from exc
     return str(getattr(result, "text", "") or "")
+
+
+def _openrouter_transcribe(audio: bytes, *, filename: str) -> str:
+    """OpenRouter STT takes base64 JSON (``input_audio``) rather than multipart."""
+    import base64
+    from urllib import error as url_error
+    from urllib import request as url_request
+
+    extension = (filename or "recording.webm").rsplit(".", 1)[-1].lower()
+    supported = {"wav", "mp3", "flac", "m4a", "ogg", "webm", "aac"}
+    audio_format = extension if extension in supported else "webm"
+    body = json.dumps(
+        {
+            "model": stt_model(),
+            "input_audio": {
+                "data": base64.b64encode(audio).decode("ascii"),
+                "format": audio_format,
+            },
+            "language": "ko",
+        }
+    ).encode("utf-8")
+    request = url_request.Request(
+        f"{(_base_url() or OPENROUTER_BASE_URL).rstrip('/')}/audio/transcriptions",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {_api_key()}",
+            "Content-Type": "application/json",
+            "X-Title": "OMG Copilot",
+        },
+        method="POST",
+    )
+    try:
+        with url_request.urlopen(request, timeout=_timeout()) as response:
+            value = json.loads(response.read().decode("utf-8"))
+    except (url_error.URLError, TimeoutError, OSError, ValueError) as exc:
+        log.warning("caught_error openrouter stt %s", type(exc).__name__)
+        raise LLMUnavailable(f"OpenRouter transcription failed: {type(exc).__name__}") from exc
+    return str(value.get("text", "") if isinstance(value, dict) else "")

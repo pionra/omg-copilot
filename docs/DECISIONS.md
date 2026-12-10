@@ -213,3 +213,4 @@
 - 검수는 `agents/analysis.py`의 `analyze_event`/`review_fields`가 분류 결과로 1~3단계 필수 항목을 판정한다(4·5단계는 선택). 검증 규칙: 신뢰도 0.7 미만, camN과 위치 칸 카메라맨 수(규 포함, 달리 제외, 보조 허용) 불일치, 카메라맨 > 장비.
 - 보드·상세·`/try`·그래프(동기화 후 메일)가 모두 `analyze_event`를 쓴다. 결과는 일정 내용+프롬프트 버전 해시로 캐시해 같은 버전에 GPT를 다시 부르지 않는다. 정형화 전 일정은 규칙 파서의 분류·PM만 보여주고 누락·메일은 만들지 않는다. "정형화 실행"한 일정은 앱에 정형화 결과를 저장하고 이후 정형화된 일정으로 보여준다(캘린더 원문은 바꾸지 않으며 `calendar_updated=false`).
 - 정산 금액 계산은 코드 그대로다. 정산 검토 에이전트는 GPT가 3~5줄 요약을 쓰고, 입력에 없는 숫자가 나오면 규칙 요약으로 대체한다.
+- (2026-12-10 추가) OpenRouter 크레딧도 쓸 수 있다. `OPENROUTER_API_KEY`가 있으면 그 키가 우선하고, 주소는 `https://openrouter.ai/api/v1`, 기본 모델은 `openai/gpt-5.4-mini`, 음성 인식은 OpenRouter STT(`openai/gpt-4o-transcribe`, base64 JSON)다. 추론 강도는 OpenRouter 형식(`reasoning.effort=low`)으로 보낸다.
