@@ -197,3 +197,10 @@
 - `omg-reset-demo`는 `OMG_CLASSIFY_SINCE` 이후 일정의 유효한 `SupplementLink`를 삭제하지 않는다. `update-live.sh`는 `omg-ops-briefing.timer`를 멱등 설치하고 서비스 ExecStart는 `/bin/bash /home/ubuntu/omg-live/deploy/linux/run-ops-briefing.sh`로 고정한다.
 - D-25 검수는 fake 메일과 실제 링크 GET/E2E 흐름을 확인하되, 메일은 fake 또는 `TEST_EMAIL_ALLOWLIST`, 캘린더는 지정 테스트 캘린더만 사용한다. 운영 Calendar/Gmail·지급·회계 쓰기는 금지한다.
 - `calendar_write`, `status`, `완료` 등 외부 호출 결과 없이 성공을 고정 반환하는 경로를 전체 점검하고, 발견 시 수정한다. 실제 운영 캘린더·메일 쓰기와 결제·회계 API 호출은 금지한다.
+
+## D-27 GPT 분류 에이전트 패치 — 확정 (2026-12-10, 사용자 Pion 지시)
+- Claude가 작성한 GPT 분류 에이전트 패치 `../claude-xfer/d27-gpt-classify.patch`의 두 커밋(GPT 분류 에이전트, OpenRouter 연결)을 최신 `master`에 `git am -3`로 적용한다. 적용 전 `git apply --check`를 통과해야 한다.
+- 분류 공급자는 서버 환경 변수로 선택하며, 사용자가 설정한 `LLM_PROVIDER=openai`, `CLASSIFY_PROVIDER=openai`, `OPENROUTER_API_KEY` 환경을 사용한다. 키 값은 저장소·로그·카드·요약에 기록하지 않는다.
+- check는 실제 원문 5건, 근거 검증, 실패 시 규칙 기반 대체, 숫자 가드, OpenRouter 전환을 `backend/tests/test_gpt_classify.py`와 `make check`로 독립 검수한다.
+- D-27은 분류 에이전트 패치 적용 범위만 다룬다. 운영 Calendar/Gmail·결제·회계 쓰기와 실제 배포는 수행하지 않으며, 배포는 사용자가 `omg-deploy`로 수행한다.
+- D-27 check 승인·master 병합 후에만 D-26을 시작한다. 공유 작업 폴더는 동시에 한 카드만 사용한다.
