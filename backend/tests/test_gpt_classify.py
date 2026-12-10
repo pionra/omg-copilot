@@ -204,6 +204,31 @@ def test_settlement_review_rejects_invented_numbers(monkeypatch: pytest.MonkeyPa
     assert result["caught_error"] == "llm_number_out_of_scope"
 
 
+def test_settlement_review_accepts_commas_months_and_counts() -> None:
+    from app.agents.settlement_review import SettlementReviewAgent
+
+    calc = {
+        "period_month": "2026-10",
+        "total_amount_manwon": 8519,
+        "quote_total_manwon": 28545,
+        "labor_ratio_percent": 29.84,
+        "by_person": {"상진": 310, "희관": 450},
+        "needs_review": [{"reason": "10cm콘서트 금액 확인"}] * 69,
+    }
+    text = (
+        "2026-10 총 정산액은 8,519만원, 총 견적은 28,545만원입니다.\n"
+        "인건비 비율은 29.84%입니다.\n"
+        "확인 필요 69건, 외주 2명이며 10cm콘서트 금액을 먼저 보세요."
+    )
+    result = SettlementReviewAgent().summarize(calc, text)
+    assert result["caught_error"] is None
+    assert result["source"] == "LLM"
+
+    bad = SettlementReviewAgent().summarize(calc, "총 정산액은 9,999만원입니다.")
+    assert bad["caught_error"] == "llm_number_out_of_scope"
+    assert bad["rejected_numbers"] == ["9999"]
+
+
 def test_openrouter_key_switches_base_url_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
     from app import llm_openai
 

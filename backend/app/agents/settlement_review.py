@@ -12,7 +12,9 @@ _REVIEW_CACHE: dict[str, dict[str, Any]] = {}
 _SYSTEM = (
     "너는 방송 중계 회사의 월 정산 검토 에이전트다. 코드가 계산한 정산 결과(JSON)만 보고 "
     "정산 담당자가 먼저 확인할 점을 한국어 3~5줄로 쓴다. 한 줄에 한 문장. "
-    "숫자는 입력 JSON에 있는 숫자만 그대로 쓰고 새로 계산하거나 합산하지 않는다. "
+    "숫자는 입력 JSON에 있는 숫자만 그대로 쓰고(천 단위 쉼표 없이) "
+    "새로 계산하거나 합산하지 않는다. "
+    "건수가 필요하면 needs_review_count, person_count 값을 쓴다. "
     "세금은 계산하지 않는다(세무사 처리)."
 )
 
@@ -30,7 +32,13 @@ class SettlementReviewAgent:
             if isinstance(value, (int, float)):
                 values.add(str(value))
                 values.add(f"{value:g}")
+            elif isinstance(value, str):
+                # Titles and months carry digits too ("10cm콘서트", "NCT127", "2026-10").
+                values.update(re.findall(r"\d+(?:\.\d+)?", value.replace(",", "")))
             elif isinstance(value, dict):
+                for key in value:
+                    if isinstance(key, str):
+                        values.update(re.findall(r"\d+(?:\.\d+)?", key))
                 for child in value.values():
                     collect(child)
             elif isinstance(value, list):
@@ -38,6 +46,11 @@ class SettlementReviewAgent:
                     collect(child)
 
         collect(calculation)
+        # Counts the reviewer may legitimately mention (e.g. "확인 필요 69건").
+        for key in ("needs_review", "by_person", "lines", "events"):
+            item = calculation.get(key)
+            if isinstance(item, (list, dict)):
+                values.add(str(len(item)))
         return values
 
     def _rule_summary(self, calculation: dict[str, Any]) -> list[str]:
@@ -67,14 +80,16 @@ class SettlementReviewAgent:
         }
         fallback = self._rule_summary(calculation)
         caught_error = None
+        rejected_numbers: list[str] = []
         source = "규칙"
         lines = fallback
         if llm_text:
             allowed = self._numbers(calculation)
+            # "8,519만원" is one number, not 8 and 519.
+            normalized_text = re.sub(r"(?<=\d),(?=\d{3})", "", llm_text)
             mentioned = {
                 match.group(0)
-                for match in re.finditer(r"\d+(?:\.\d+)?", llm_text)
-                if not llm_text[match.end():].startswith("cm")
+                for match in re.finditer(r"\d+(?:\.\d+)?", normalized_text)
             }
             candidate_lines = [
                 line.strip(" -•")
@@ -83,6 +98,7 @@ class SettlementReviewAgent:
             ]
             if mentioned - allowed:
                 caught_error = "llm_number_out_of_scope"
+                rejected_numbers = sorted(mentioned - allowed)
             elif 1 <= len(candidate_lines) <= 5:
                 source = "LLM"
                 lines = candidate_lines
@@ -99,6 +115,8 @@ class SettlementReviewAgent:
             "anomalies": anomalies[:5],
             "lines": lines,
             "caught_error": caught_error,
+            "rejected_numbers": rejected_numbers[:10],
+            "rejected_text": (llm_text or "")[:400] if caught_error and llm_text else None,
         }
 
 
@@ -116,6 +134,8 @@ class SettlementReviewAgent:
                 "by_person", "needs_review",
             )
         }
+        compact["needs_review_count"] = len(calculation.get("needs_review") or [])
+        compact["person_count"] = len(calculation.get("by_person") or {})
         material = json.dumps(compact, ensure_ascii=False, sort_keys=True, default=str)
         key = hashlib.sha256(material.encode("utf-8")).hexdigest()
         if key in _REVIEW_CACHE:
