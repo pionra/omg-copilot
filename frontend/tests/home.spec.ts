@@ -54,6 +54,7 @@ test("renders structured missing entries in the fixture event detail without con
   await page.route("**/agent-runs?event_id=structured-missing", route => route.fulfill({ json: { runs: [] } }));
   await page.goto("/events/structured-missing");
   await expect(page.getByRole("heading", { name: "디테이크미팅-추,배" })).toBeVisible();
+  await expect(page.getByText("검수 · 보완 필요 2건", { exact: true })).toBeVisible();
   await expect(page.getByText("M3 · 근무시간 · 추", { exact: true })).toBeVisible();
   await expect(page.getByText("M4 · 단가 · 배", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);

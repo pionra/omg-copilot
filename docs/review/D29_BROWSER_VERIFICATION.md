@@ -35,3 +35,9 @@
 - `POST /board/events/{event_id}/normalize`가 `collector_parser`와 `review_supplement` 두 실행을 `manual_normalization`으로 저장한다. GPT 실패 시 `rules_fallback` 및 caught error 이유를 output summary에 보존한다.
 - `GET /board/events/{event_id}/supplements`는 delivery 이력을 반환하고, `POST /board/events/{event_id}/supplement-request`는 관리자 비밀번호와 메일 어댑터를 거친다.
 - `/assistant?event_id=...` 링크는 선택 이벤트 ID를 입력 비서 preview 요청에 전달한다.
+
+## 수정 요청 재검증 (2026-12-10)
+
+- 이벤트 상세 fixture(`structured-missing`)에서 API가 `missing_count`를 생략해도 `missing` 배열 길이(2)를 사용해 `검수 · 보완 필요 2건`을 표시하는 Playwright 회귀 검증을 추가했고 통과했다.
+- 임시 `ADMIN_PASSWORD=test-admin`, `CLASSIFY_PROVIDER=rules` 서버에서 fixture sync `POST /sync` 205건을 실행한 뒤, Next same-origin `POST /api/board/events/{event_id}/normalize`가 HTTP 200을 반환하는 것을 read-back했다. 백엔드 기록에는 `collector_parser`와 `review_supplement`가 남았다.
+- 이번 재검증도 fixture/rules 경로만 사용했으며 운영 Calendar/Gmail, 지급·회계 외부 쓰기는 0회다.

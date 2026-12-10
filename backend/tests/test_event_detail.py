@@ -87,6 +87,7 @@ def test_detail_separates_title_and_review_status_and_preserves_html_link() -> N
     assert "title_status" in payload["summary"]
     assert "review_status" in payload["summary"]
     assert "missing_count" in payload["summary"]
+    assert payload["summary"]["missing_count"] == len(payload["summary"]["missing"])
     assert "html_link" in payload["source"]
 
 
