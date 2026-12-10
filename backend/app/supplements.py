@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -53,6 +54,10 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
         match = re.match(r"^([^:=]+?)\s*(?::|=|는)\s*(.+)$", line)
         if match:
             label, value = match.group(1).strip(), match.group(2).strip()
+            if label.casefold() == "기타 메모":
+                if value:
+                    parsed["notes"].append(value)
+                continue
             key = labels.get(label.casefold(), labels.get(label, label))
             parsed["fields"][key] = value
             parsed[key] = value
@@ -108,14 +113,14 @@ def build_change_proposal(
             evidence.append("장소 라벨을 설명 첫 줄(장소)로 추가")
 
     description_lines: list[str] = []
-    labels = (("세팅", "세팅일"), ("공연", "공연일"), ("카메라", "카메라"), ("견적", "견적"))
+    labels = (("세팅일|세팅", "세팅일"), ("공연일|공연", "공연일"), ("카메라", "카메라"), ("견적", "견적"))
     for source, target in labels:
-        match = re.search(rf"{source}\s*[:：]?\s*([0-9]+(?:/[0-9]+)?(?:대|만원)?)", raw_text)
+        match = re.search(rf"(?:{source})\s*(?::|=|는)?\s*([0-9]+(?:/[0-9]+)?(?:대|만원)?)", raw_text)
         if match:
             value = match.group(1)
             description_lines.append(f"{target}: {value}")
             evidence.append(f"{source} 값을 설명 표준 줄로 추가")
-        elif source in raw_text:
+        elif re.search(rf"(?:{source})", raw_text):
             uncertain = True
             description_lines.append(f"{target}: 확인 필요")
     if "확인 필요" in raw_text:
@@ -420,6 +425,47 @@ def _load(token: str, session: Session) -> tuple[SupplementLink, SupplementReque
     return link, request
 
 
+def _persist_immediate_fields(
+    session: Session, event: CalendarEvent, source: EventVersion, proposal: dict[str, Any]
+) -> EventVersion:
+    """Persist only venue/date fields before confirmation-only items are queued."""
+    immediate = [item for item in proposal.get("items", []) if item.get("immediate")]
+    if not immediate:
+        return source
+    description = str(source.raw_snapshot.get("description", ""))
+    lines = [line for line in description.splitlines() if line.strip()]
+    venue = next((item["value"] for item in immediate if item.get("field") == "location"), None)
+    if venue and venue not in lines:
+        lines.insert(0, str(venue))
+    for item in immediate:
+        if item.get("field") in {"setup_date", "performance_date"}:
+            line = f"{item['item']}: {item['value']}"
+            if line not in lines:
+                lines.append(line)
+    new_description = "\n".join(lines).strip()
+    before = deepcopy(source.raw_snapshot)
+    after = deepcopy(before)
+    after["description"] = new_description
+    event.raw_description = new_description
+    source.is_current = False
+    version = EventVersion(
+        calendar_event_id=event.id,
+        version_number=source.version_number + 1,
+        raw_snapshot=after,
+        normalized_snapshot=source.normalized_snapshot,
+        diff={"description": {"from": before.get("description", ""), "to": new_description}},
+        change_source="supplement_input",
+        changed_at=_now(),
+        approved_at=_now(),
+        reason="보완 입력의 장소·날짜 즉시 반영",
+        google_etag=event.google_etag,
+        is_current=True,
+    )
+    session.add(version)
+    session.flush()
+    return version
+
+
 def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str, Any]:
     input_payload = request.input_payload or {}
     return {
@@ -514,6 +560,28 @@ def approve(
         )
         if source is None:
             raise HTTPException(status_code=409, detail="event version not found")
+        immediate_items = [item for item in proposal.get("items", []) if item.get("immediate")]
+        confirmation_items = [item for item in proposal.get("items", []) if item.get("requires_confirmation")]
+        mixed = bool(immediate_items and confirmation_items)
+        if mixed:
+            event = session.get(CalendarEvent, request.calendar_event_id)
+            if event is None:
+                raise HTTPException(status_code=409, detail="calendar event not found")
+            source = _persist_immediate_fields(session, event, source, proposal)
+            confirmation = deepcopy(proposal)
+            confirmation["items"] = confirmation_items
+            confirmation["approval_route"] = "manual"
+            confirmation["status"] = "pending"
+            confirmation["description"] = str(source.raw_snapshot.get("description", ""))
+            if any(item.get("field") == "camera" for item in confirmation_items):
+                confirmation["description"] += "\n카메라: " + next(
+                    item["value"] for item in confirmation_items if item.get("field") == "camera"
+                )
+            confirmation["location"] = (
+                proposal["location"] if any(item.get("field") == "quote" for item in confirmation_items)
+                else source.raw_snapshot.get("location", "")
+            )
+            proposal = confirmation
         auto = proposal.get("approval_route") == "auto"
         queue = ConfirmationQueue(session).enqueue(
             request.calendar_event_id,
@@ -535,7 +603,7 @@ def approve(
         }
         session.commit()
         result = _payload(request, raw_event)
-        result["calendar_writeback"] = False
+        result["calendar_writeback"] = mixed
         result["approval_route"] = proposal.get("approval_route")
         result["approval_reasons"] = proposal.get("approval_reasons", [])
         result["message"] = (

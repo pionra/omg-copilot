@@ -63,7 +63,7 @@ def supplement_body(
         "intake": "1단계(작성자·PM)",
         "td_assignment": "2단계(TD 배정)",
         "operations": "3단계(TD)",
-        "technical": "4단계(장비 담당)",
+        "technical": "3단계(TD)",
         "change_management": "5단계(TD)",
         "1": "1단계(작성자·PM)",
         "3": "3단계(TD)",

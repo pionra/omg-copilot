@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 from dataclasses import dataclass
 
 from sqlalchemy import create_engine, select
@@ -11,6 +12,7 @@ from app.mail import (
     RecipientCandidate,
     SupplementMailService,
     allowlist_from_environment,
+    supplement_body,
 )
 from app.models import Base, NotificationDelivery
 from app.oauth import TokenRefreshError
@@ -159,6 +161,41 @@ def test_provider_failure_is_recorded_without_exposing_provider_details() -> Non
         assert delivery.error_message == "provider_error"
 
 
+def test_supplement_mail_readback_uses_td_stage_label_and_safe_link() -> None:
+    os.environ["MAIL_LINK_BASE_URL"] = "https://example.test"
+    body = supplement_body(
+        event_title="크리스마스콘서트",
+        start_date="2026-12-25",
+        missing=[{"stage": "technical", "item": "카메라"}],
+        token="token-value",
+    )
+    assert "3단계(TD)" in body
+    assert "입력 예시" in body
+    assert "즉시 반영" in body and "관리자 확인 필요" in body
+    assert "http" in body
+    assert "['" not in body and "../" not in body
+
+
+def test_fake_adapter_readback_keeps_supplement_body_structure() -> None:
+    os.environ["MAIL_LINK_BASE_URL"] = "https://example.test"
+    adapter = FakeAdapter()
+    body = supplement_body(
+        event_title="공연",
+        start_date="2026-12-25",
+        missing=[{"stage": "technical", "item": "카메라"}],
+        token="token-value",
+    )
+    with make_session() as session:
+        result = SupplementMailService(adapter, {"owner@example.test"}).send(
+            session=session,
+            subject="보완 요청",
+            body=body,
+            candidates=candidates(),
+            calendar_event_id="event-1",
+        )
+    assert result.outcome is DeliveryOutcome.SENT
+    assert adapter.calls and adapter.calls[0][2] == body
+    assert "3단계(TD)" in adapter.calls[0][2]
 def test_lazy_adapter_refreshes_only_when_a_message_is_sent() -> None:
     created = []
 

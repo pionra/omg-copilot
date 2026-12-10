@@ -4,8 +4,8 @@ from sqlalchemy import delete, select
 
 from app.db import SessionLocal
 from app.main import _sync_store, app
-from app.models import CalendarEvent, SupplementLink, SupplementRequest
-from app.supplements import build_change_proposal
+from app.models import CalendarEvent, EventVersion, SupplementLink, SupplementRequest
+from app.supplements import build_change_proposal, parse_supplement_text
 from app.sync import CALENDAR_ID, FixtureCalendarSource, SyncService
 
 ADMIN = {"admin_password": "admin-secret"}
@@ -50,6 +50,48 @@ def test_submission_splits_immediate_fields_and_confirmation_fields() -> None:
     }
     assert {item["policy"] for item in proposal["items"]} == {"immediate", "confirmation"}
     assert proposal["approval_route"] == "manual"
+
+
+def test_dates_are_persisted_values_and_notes_are_separate() -> None:
+    proposal = build_change_proposal(
+        {"summary": "공연", "location": "", "description": ""},
+        "장소: 올림픽홀\n\n세팅일: 12/24\n공연일: 12/25\n기타 메모: 테스트",
+    )
+    assert "세팅일: 12/24" in proposal["description"]
+    assert "공연일: 12/25" in proposal["description"]
+    assert all(item["after"].find("확인 필요") < 0 for item in proposal["items"])
+    parsed = parse_supplement_text("장소: 올림픽홀\n\n기타 메모: 테스트")
+    assert parsed["notes"] == ["테스트"]
+    assert "기타 메모" not in parsed["fields"]
+
+
+def test_mixed_submission_writes_safe_fields_and_queues_only_confirmation_fields() -> None:
+    client = _client_with_fixture()
+    event_id = _sync_store.load().events[5]["id"]
+    token = client.post(
+        "/supplement/links", json={"event_id": event_id, "stage": "operations", **ADMIN}
+    ).json()["token"]
+    text = "장소: 올림픽홀\n세팅일: 12/24\n공연일: 12/25\n카메라: 4대\n견적: 2500"
+    assert client.post(f"/supplement/{token}/preview", json={"raw_text": text}).status_code == 200
+    response = client.post(f"/supplement/{token}/approve", json={"raw_text": text})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["calendar_writeback"] is True
+    assert body["status"] == "pending_approval"
+    assert {item["field"] for item in body["items"]} == {"camera", "quote"}
+    with SessionLocal() as session:
+        event = session.scalar(
+            select(CalendarEvent).where(CalendarEvent.google_event_id == event_id)
+        )
+        assert event is not None
+        assert "올림픽홀" in (event.raw_description or "")
+        assert "세팅일: 12/24" in (event.raw_description or "")
+        current = session.scalar(
+            select(EventVersion).where(
+                EventVersion.calendar_event_id == event.id, EventVersion.is_current.is_(True)
+            )
+        )
+        assert current is not None
 
 
 def test_empty_submission_has_no_approval_items() -> None:
@@ -155,7 +197,9 @@ def test_supplement_link_preview_then_approval_preserves_raw_and_never_writes_ca
     assert stored["raw_text"] == raw_text
     assert stored["parsed"] == approved.json()["parsed"]
     assert stored["approval"] is None
-    assert approved.json()["calendar_writeback"] is False
+    # Safe venue/date fields are persisted immediately; the camera item remains queued.
+    assert approved.json()["calendar_writeback"] is True
+    assert {item["field"] for item in approved.json()["items"]} == {"camera"}
 
 
 def test_invalid_and_expired_supplement_links_are_rejected() -> None:
