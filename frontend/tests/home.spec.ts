@@ -74,13 +74,16 @@ test("keeps a direct not-found route from being replaced by an initial board loa
   expect(errors).toEqual([]);
 });
 
-test("formats an all-day date range using the exclusive calendar end without console errors", async ({ page }) => {
+test("formats an all-day date range through the same-origin API rewrite", async ({ page }) => {
   const errors: string[] = [];
+  const requests: string[] = [];
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-  await page.route("**/board/events/range-event", route => route.fulfill({ json: { ...detail, source: { ...detail.source, event_id: "range-event", date: { date: "2026-10-02" }, end: { date: "2026-10-05" } } } }));
+  page.on("request", request => { if (request.url().includes("range-event")) requests.push(request.url()); });
+  await page.route("**/api/board/events/range-event", route => route.fulfill({ json: { ...detail, source: { ...detail.source, event_id: "range-event", date: { date: "2026-10-02" }, end: { date: "2026-10-05" } } } }));
   await page.route("**/agent-runs?event_id=range-event", route => route.fulfill({ json: { runs: [] } }));
   await page.goto("/events/range-event");
   await expect(page.getByText("2026-10-02(금) ~ 10-04(일)", { exact: true })).toBeVisible();
+  expect(requests.some(url => new URL(url).pathname === "/api/board/events/range-event")).toBe(true);
   expect(errors).toEqual([]);
 });
 

@@ -10,9 +10,10 @@ type EventDetail = { source: { event_id: string; title: string; date: unknown; e
 type AgentRun = { id: string; agent_name: string; trigger_type: string; status: string; started_at: string | null; finished_at: string | null; input_summary: Record<string, unknown>; output_summary: Record<string, unknown> };
 type NormalizationProposal = { event_id: string; previous: Record<string, unknown>; next: Record<string, unknown>; status: string; calendar_updated: boolean; saved_in_app?: boolean; calendar_read_back?: Record<string, unknown> };
 type NewEvent = { event_id: string; title: string; received_at: string; source: string; stage: string };
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+// Keep board requests same-origin so Next's /api rewrite preserves the backend contract.
+// A direct public backend URL would bypass the rewrite and can serve a stale API shape.
+const apiUrl = (path: string) => `/api${path}`;
 const DEMO_PASSWORD = process.env.NEXT_PUBLIC_SETTLEMENT_DEMO_PASSWORD ?? process.env.DEMO_PASSWORD ?? "";
-const apiUrl = (path: string) => `${API_BASE}${API_BASE ? "" : "/api"}${path}`;
 const categories: { value: Category; label: string }[] = [{ value: "all", label: "전체" }, { value: "중계", label: "중계" }, { value: "음향", label: "음향" }, { value: "송출", label: "송출" }, { value: "비업무", label: "비업무" }];
 const activeStatuses = ["초안", "예정", "확정", "취소예정", "취소"];
 const SPEC_FIELD_LABELS: Record<string, string> = {

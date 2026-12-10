@@ -12,8 +12,10 @@ frontend: npm run lint                 PASS
 frontend: npm run typecheck            PASS
 frontend: npm run build                PASS
 backend focused: 5 passed              PASS (event detail/board contract/date range)
-Playwright full suite: 20 passed       PASS (E2E_PORT_BASE allocated by make check)
-Playwright date-range regression: 1 passed       PASS (exclusive end - 1 display, console errors 0)
+Playwright full suite: 22 passed       PASS (E2E_PORT_BASE allocated by make check)
+Playwright date-range rewrite regression: 1 passed PASS (same-origin `/api`, exclusive end - 1 display, console errors 0)
+Live backend+Next fixture sync: PASS (`count=205`, `source_writes=0`)
+Live browser event detail: PASS (`source.end.date=2026-10-05`, `2026-10-02(금) ~ 10-04(일)`, console errors 0)
 Live backend detail API: PASS (`source.end.date=2026-10-05`, source_writes=0)
 Playwright live /try: POST 200       PASS (Next `/api` rewrite, preview cards rendered, console errors 0)
 Playwright focused /try: 7 passed    PASS (SPEC field cards, readable evidence, per-field source)
@@ -41,6 +43,7 @@ Live browser /try field cards: PASS (rules evidence strings, internal keys hidde
 - `try-live-after-cors-fix.png`: 실제 서버·브라우저 `/try` 예시 ② POST 200 및 결과 카드
 - `try-live-after-field-card-fix.png`: 실제 서버·브라우저 결과 카드의 사람이 읽는 근거·출처 및 내부 키 비노출
 - `normalized-detail-after-fix.png`: 정형화 후 상세의 SPEC 허용 필드 카드와 내부 키 비노출 회귀 캡처
+- `live-date-range-after-rewrite.png`: 실제 backend+Next 서버의 다일 종일 상세 및 `end - 1일` 표시
 
 ## 최신 수정 검증
 
