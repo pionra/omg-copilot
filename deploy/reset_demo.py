@@ -18,10 +18,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.config import settings  # noqa: E402
+from app.config import classify_since, settings  # noqa: E402
 from app.db import database_path, engine  # noqa: E402
 from app.migrations import upgrade  # noqa: E402
-from app.models import CalendarEvent, CalendarSource  # noqa: E402
+from app.models import CalendarEvent, CalendarSource, SupplementLink, SupplementRequest  # noqa: E402
 from app.sync import CalendarWriteService, GoogleCalendarSource  # noqa: E402
 
 SNAPSHOT = Path(os.getenv("CALENDAR_SNAPSHOT_PATH", ROOT / "fixtures/calendar_snapshot_2026-11-21.json"))
@@ -44,6 +44,36 @@ def restore_snapshot_to_database(events: list[dict[str, Any]], calendar_id: str)
     """Recreate the local demo DB and import every snapshot event."""
     db = database_path()
     db.parent.mkdir(parents=True, exist_ok=True)
+    preserved_links: list[dict[str, Any]] = []
+    if db.exists():
+        # Demo reset must not invalidate links already sent for current/future
+        # classified events. Keep only non-expired rows and restore them by
+        # Google event id after the fixture import recreates local ids.
+        upgrade(engine)
+        from sqlalchemy.orm import Session
+        from datetime import UTC
+        now = datetime.now(UTC)
+        with Session(engine) as session:
+            rows = session.query(SupplementLink, SupplementRequest, CalendarEvent).join(
+                SupplementRequest, SupplementRequest.id == SupplementLink.supplement_request_id
+            ).join(CalendarEvent, CalendarEvent.id == SupplementRequest.calendar_event_id).all()
+            cutoff = classify_since()
+            for link, request, event in rows:
+                expires = link.expires_at
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=UTC)
+                if expires <= now or (cutoff is not None and event.raw_start < cutoff):
+                    continue
+                preserved_links.append({
+                    "event_id": event.google_event_id,
+                    "stage": request.stage,
+                    "missing_items": request.missing_items,
+                    "status": request.status,
+                    "assignee_email": request.assignee_email,
+                    "token_hash": link.token_hash,
+                    "token_value": link.token_value,
+                    "expires_at": expires,
+                })
     if db.exists():
         db.unlink()
     upgrade(engine)
@@ -84,6 +114,30 @@ def restore_snapshot_to_database(events: list[dict[str, Any]], calendar_id: str)
                         is_deleted=event.get("status") == "cancelled",
                     )
                 )
+            session.commit()
+            by_google_id = {
+                item.google_event_id: item
+                for item in session.query(CalendarEvent).all()
+            }
+            for saved in preserved_links:
+                restored_event = by_google_id.get(saved["event_id"])
+                if restored_event is None or not saved["token_value"]:
+                    continue
+                request = SupplementRequest(
+                    calendar_event_id=restored_event.id,
+                    stage=saved["stage"],
+                    missing_items=saved["missing_items"] or [],
+                    status=saved["status"],
+                    assignee_email=saved["assignee_email"],
+                )
+                session.add(request)
+                session.flush()
+                session.add(SupplementLink(
+                    supplement_request_id=request.id,
+                    token_hash=saved["token_hash"],
+                    token_value=saved["token_value"],
+                    expires_at=saved["expires_at"],
+                ))
             session.commit()
     return len(events)
 

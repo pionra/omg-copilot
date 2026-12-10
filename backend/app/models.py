@@ -313,6 +313,7 @@ class SupplementLink(TimestampMixin, Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     supplement_request_id: Mapped[str] = mapped_column(ForeignKey("supplement_requests.id"))
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    token_value: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

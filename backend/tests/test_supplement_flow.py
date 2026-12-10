@@ -102,6 +102,19 @@ def test_invalid_and_expired_supplement_links_are_rejected() -> None:
     assert response.json()["detail"] == "supplement link expired"
 
 
+def test_valid_link_is_reused_and_legacy_event_id_redirects() -> None:
+    client = _client_with_fixture()
+    event_id = _sync_store.load().events[3]["id"]
+    first = client.post("/supplement/links", json={"event_id": event_id, "stage": "intake"})
+    second = client.post("/supplement/links", json={"event_id": event_id, "stage": "intake"})
+    assert first.status_code == second.status_code == 201
+    assert first.json()["token"] == second.json()["token"]
+
+    legacy = client.get(f"/supplement/{event_id}", follow_redirects=False)
+    assert legacy.status_code == 307
+    assert legacy.headers["location"] == f"/supplement/{first.json()['token']}"
+
+
 def test_preview_requires_nonempty_text_and_does_not_approve() -> None:
     client = _client_with_fixture()
     event_id = _sync_store.load().events[2]["id"]

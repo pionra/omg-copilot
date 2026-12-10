@@ -31,3 +31,10 @@ def upgrade(engine: Engine) -> None:
             connection.execute(
                 text("ALTER TABLE calendar_events ADD COLUMN google_created_at DATETIME")
             )
+        link_columns = {
+            column["name"] for column in inspect(engine).get_columns("supplement_links")
+        }
+        if "token_value" not in link_columns:
+            connection.execute(
+                text("ALTER TABLE supplement_links ADD COLUMN token_value VARCHAR(255)")
+            )

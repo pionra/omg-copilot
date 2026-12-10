@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import secrets
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -243,7 +244,9 @@ def _event_from_store(session: Session, raw: dict[str, Any]) -> CalendarEvent:
     return event
 
 
-def create_link(raw_event: dict[str, Any], stage: str = "intake") -> dict[str, Any]:
+def create_link(
+    raw_event: dict[str, Any], stage: str = "intake", *, db_session: Session | None = None
+) -> dict[str, Any]:
     if not raw_event.get("id"):
         raise HTTPException(status_code=404, detail="event not found")
     if stage not in {"intake", "td_assignment", "operations", "technical", "change_management"}:
@@ -254,8 +257,36 @@ def create_link(raw_event: dict[str, Any], stage: str = "intake") -> dict[str, A
     if event_start(raw_event) not in settings().event_range:
         raise HTTPException(status_code=404, detail="event outside configured range")
     token = secrets.token_urlsafe(32)
-    with SessionLocal() as session:
+    owns_session = db_session is None
+    with (SessionLocal() if owns_session else nullcontext(db_session)) as session:
+        assert session is not None
         event = _event_from_store(session, raw_event)
+        current_request = session.scalar(
+            select(SupplementRequest)
+            .join(SupplementLink, SupplementLink.supplement_request_id == SupplementRequest.id)
+            .where(
+                SupplementRequest.calendar_event_id == event.id,
+                SupplementRequest.stage == stage,
+            )
+            .order_by(SupplementLink.created_at.desc())
+        )
+        if current_request is not None:
+            current_link = session.scalar(
+                select(SupplementLink)
+                .where(SupplementLink.supplement_request_id == current_request.id)
+                .order_by(SupplementLink.created_at.desc())
+            )
+            if (
+                current_link is not None
+                and current_link.token_value
+                and not _is_expired(current_link.expires_at)
+            ):
+                return {
+                    "token": current_link.token_value,
+                    "token_hash": current_link.token_hash,
+                    "expires_at": current_link.expires_at.isoformat(),
+                    "request_id": current_request.id,
+                }
         request = SupplementRequest(
             calendar_event_id=event.id,
             stage=stage,
@@ -268,10 +299,12 @@ def create_link(raw_event: dict[str, Any], stage: str = "intake") -> dict[str, A
         link = SupplementLink(
             supplement_request_id=request.id,
             token_hash=_hash(token),
+            token_value=token,
             expires_at=_now() + LINK_TTL,
         )
         session.add(link)
-        session.commit()
+        if owns_session:
+            session.commit()
         return {
             "token": token,
             "token_hash": link.token_hash,

@@ -12,9 +12,9 @@ from typing import Any, Literal, cast
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from .agents.settlement_review import SettlementReviewAgent
 from .config import classify_since
@@ -761,7 +761,17 @@ def create_supplement_link(request: SupplementLinkRequest) -> dict[str, object]:
 
 @app.get("/supplement/{token}")
 def get_supplement(token: str) -> dict[str, object]:
-    event = _supplement_event_from_request(token)
+    try:
+        event = _supplement_event_from_request(token)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        try:
+            legacy_event = _supplement_event(token)
+            link = create_link(legacy_event, "intake")
+        except HTTPException:
+            raise exc
+        return RedirectResponse(url=f"/supplement/{link['token']}", status_code=307)  # type: ignore[return-value]
     return read_link(token, event)
 
 
@@ -853,7 +863,11 @@ def try_calendar_status(event_id: str) -> dict[str, object]:
         event = session.scalar(select(CalendarEvent).where(CalendarEvent.google_event_id == event_id))
         if event is None:
             raise HTTPException(status_code=404, detail="try event not found")
-        runs = session.scalars(select(AgentRun).where(AgentRun.calendar_event_id == event.id).order_by(AgentRun.started_at)).all()
+        runs = session.scalars(
+            select(AgentRun)
+            .where(or_(AgentRun.calendar_event_id == event.id, AgentRun.calendar_event_id == event.google_event_id))
+            .order_by(AgentRun.started_at)
+        ).all()
         by_name = {run.agent_name: run for run in runs}
         stages = ["동기화 대기 중", "들어옴", "분류", "검수", "메일"]
         names = [None, "orchestrator", "collector_parser", "review_supplement", "supplement_request"]

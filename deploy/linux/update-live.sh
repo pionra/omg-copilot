@@ -40,6 +40,14 @@ run env UV_PYTHON=3.12 uv sync --project "$LIVE_ROOT/backend"
 run npm ci --prefix "$LIVE_ROOT/frontend" --no-audit --no-fund
 run env NODE_OPTIONS=--max-old-space-size=768 npm run build --prefix "$LIVE_ROOT/frontend"
 
+# Reinstall and enable the briefing timer on every real update. These
+# operations are idempotent and happen only after the build succeeds.
+run install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.service" /etc/systemd/system/omg-ops-briefing.service
+run install -D -m 0644 "$LIVE_ROOT/systemd/omg-ops-briefing.timer" /etc/systemd/system/omg-ops-briefing.timer
+run chmod 0755 "$LIVE_ROOT/deploy/linux/run-ops-briefing.sh"
+run systemctl daemon-reload
+run systemctl enable omg-ops-briefing.timer
+
 # This is deliberately the last operation: a failed fetch, dependency install, or
 # build leaves the currently running services untouched.
 run systemctl restart omg-backend.service omg-frontend.service

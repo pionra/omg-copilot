@@ -22,6 +22,7 @@ from .models import AgentRun, CalendarEvent
 from .parser import CalendarParser
 from .review import review_event
 from .settlement import calculate_settlement
+from .supplements import create_link
 
 
 class GraphState(TypedDict, total=False):
@@ -74,9 +75,13 @@ def _log(
         AgentRun(
             agent_name=name,
             trigger_type=state.get("trigger_type", "calendar_sync"),
-            calendar_event_id=calendar_event.id if calendar_event is not None else _event_id(state),
+            calendar_event_id=(
+                _event_id(state)
+                if name == "supplement_request"
+                else calendar_event.id if calendar_event is not None else _event_id(state)
+            ),
             event_version_id=event_version_id,
-            status="success",
+            status="caught_error" if output.get("caught_error") else "success",
             started_at=now,
             finished_at=now,
             input_summary=input_summary,
@@ -198,6 +203,20 @@ def _send_supplement(state: GraphState) -> GraphState:
                 if recipient
                 else state.get("mail_candidates", [])
             )
+            if not os.getenv("MAIL_LINK_BASE_URL", "https://omg.pionra.work").strip():
+                _log(
+                    state,
+                    "supplement_request",
+                    {"event_id": _event_id(state)},
+                    {"caught_error": "mail_link_base_url_missing", "admin_alert": True},
+                )
+                outcomes.append("caught_error")
+                continue
+            raw_stage = str(missing[0].get("stage", "intake")) if missing else "intake"
+            stage = raw_stage if raw_stage in {
+                "intake", "td_assignment", "operations", "technical", "change_management"
+            } else "intake"
+            link = create_link(state["event"], stage, db_session=state.get("session"))
             result = service.send(
                 session=state.get("session"),
                 subject=f"보완 요청: {title}",
@@ -205,7 +224,7 @@ def _send_supplement(state: GraphState) -> GraphState:
                     event_title=title,
                     start_date=str(start_value)[:10],
                     missing=missing,
-                    event_id=_event_id(state),
+                    token=str(link["token"]),
                 ),
                 candidates=candidates,
                 calendar_event_id=_event_id(state),

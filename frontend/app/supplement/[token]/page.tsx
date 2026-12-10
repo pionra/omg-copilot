@@ -15,7 +15,11 @@ export default function SupplementPage({ params }: { params: { token: string } }
 
   const load = useCallback(() => fetch(`${API_BASE}/supplement/${encodeURIComponent(token)}`).then(async response => {
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail ?? "보완 링크를 확인할 수 없습니다.");
+    if (!response.ok) {
+      if (response.status === 410) throw new Error("이 보완 링크는 만료되었습니다. 담당자에게 새 링크를 요청해 주세요.");
+      if (response.status === 404) throw new Error("보완 링크를 찾을 수 없습니다. 링크가 정확한지 확인해 주세요.");
+      throw new Error(payload.detail ?? "보완 링크를 확인할 수 없습니다.");
+    }
     return payload as Supplement;
   }).then(payload => { setData(payload); setText(payload.raw_text ?? ""); }).catch(reason => setError(reason instanceof Error ? reason.message : "보완 링크를 확인할 수 없습니다.")), [token]);
   useEffect(() => { void load(); }, [load]);
