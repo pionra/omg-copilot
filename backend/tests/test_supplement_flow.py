@@ -108,6 +108,31 @@ def test_empty_submission_has_no_approval_items() -> None:
     assert proposal["approval_allowed"] is False
 
 
+def test_blank_lines_and_empty_labels_are_ignored_and_pm_is_standard_field() -> None:
+    parsed = parse_supplement_text("\n장소:   \n\nPM/거래처: OMG\n견적:\n")
+    assert parsed["fields"] == {"pm": "OMG"}
+    proposal = build_change_proposal(
+        {"summary": "공연", "location": "", "description": ""},
+        "\n장소:   \n\n견적:\n",
+    )
+    assert proposal["items"] == []
+    assert proposal["approval_allowed"] is False
+
+
+def test_get_payload_includes_stage_annotated_missing_items() -> None:
+    client = _client_with_fixture()
+    event_id = _sync_store.load().events[0]["id"]
+    response = client.post("/supplement/links", json={"event_id": event_id, **ADMIN})
+    assert response.status_code == 201
+    payload = client.get(f"/supplement/{response.json()['token']}").json()
+    assert payload["missing_items"]
+    assert all(
+        item["stage"] and item["item"] and item["owner"]
+        for item in payload["missing_items"]
+    )
+    assert {item["stage"] for item in payload["missing_items"]} >= {1, 3}
+
+
 def test_supplement_examples_become_standard_field_changes_without_llm_math() -> None:
     first = build_change_proposal(
         {"summary": "공연-추", "location": "", "description": ""},

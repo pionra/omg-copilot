@@ -37,6 +37,7 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
     """Parse predictable ``label: value`` lines while retaining unstructured notes."""
     parsed: dict[str, Any] = {"fields": {}, "notes": []}
     labels = {
+        "pm/거래처": "pm",
         "장소": "location",
         "세팅일": "setup_date",
         "세팅": "setup_date",
@@ -44,6 +45,7 @@ def parse_supplement_text(raw_text: str) -> dict[str, Any]:
         "공연": "performance_date",
         "td": "td",
         "감독": "director",
+        "외주 감독": "director",
         "카메라": "camera",
         "견적": "quote",
     }
@@ -407,7 +409,7 @@ def create_link(
         request = SupplementRequest(
             calendar_event_id=event.id,
             stage=stage,
-            missing_items=[],
+            missing_items=_missing_items(raw_event),
             status="sent",
             assignee_email=event.creator_email,
         )
@@ -434,6 +436,14 @@ def _is_expired(value: datetime) -> bool:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value <= _now()
+
+
+def _missing_items(raw_event: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the review's stage-owned omissions for a supplement link."""
+    from .parser import CalendarParser
+
+    normalized = CalendarParser().parse({"raw": raw_event})["normalized"]
+    return deepcopy(normalized.get("missing", []))
 
 
 def _load(token: str, session: Session) -> tuple[SupplementLink, SupplementRequest]:
@@ -499,6 +509,7 @@ def _payload(request: SupplementRequest, raw_event: dict[str, Any]) -> dict[str,
             "date": raw_event.get("start", {}),
         }),
         "stage": request.stage,
+        "missing_items": request.missing_items or _missing_items(raw_event),
         "raw_text": mask_text(input_payload["raw_text"]) if input_payload.get("raw_text") else None,
         "parsed": mask_value(input_payload.get("parsed")),
         "approval": {
