@@ -37,10 +37,12 @@ const STATUS_LABELS: Record<string, string> = {
   written: "반영됨",
 };
 
+// The server stores UTC without a zone marker; read it as UTC and show Korean time.
 function when(value?: string | null) {
   if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ko-KR", { dateStyle: "short", timeStyle: "short" });
+  const hasZone = /[zZ]|[+-]\d\d:?\d\d$/.test(value);
+  const date = new Date(hasZone ? value : `${value}Z`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
 }
 
 export default function QueuePage() {
