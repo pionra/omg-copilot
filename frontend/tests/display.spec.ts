@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { displayText, maskSensitiveDisplay } from "../lib/display";
 
+// These tests cover the masking rules themselves, so switch the (default-off) masking on.
+process.env.NEXT_PUBLIC_MASK_AMOUNTS = "1";
+
 test("presentation masking hides money while preserving non-money numbers", () => {
   expect(displayText("추(TD)-희관(60)")).toBe("추(TD)-희관(●●)");
   expect(displayText("견적 3000+300")).toBe("●●");
@@ -26,4 +29,11 @@ test("lone equipment numbers are not mistaken for the quote line", () => {
   expect(maskSensitiveDisplay({ models: ["1700"], vehicles: ["4414"], rental: ["1700"] })).toEqual({ models: ["1700"], vehicles: ["4414"], rental: ["1700"] });
   expect(displayText("(1700+4414)")).toBe("(1700+4414)");
   expect(displayText("EFP2 (4414+1700)\n24일 공연\n1000")).toBe("EFP2 (4414+1700)\n24일 공연\n●●");
+});
+
+test("masking is off unless NEXT_PUBLIC_MASK_AMOUNTS=1", () => {
+  process.env.NEXT_PUBLIC_MASK_AMOUNTS = "";
+  expect(displayText("추(TD)-희관(60)")).toBe("추(TD)-희관(60)");
+  expect(maskSensitiveDisplay({ quote_manwon: 3000 })).toEqual({ quote_manwon: 3000 });
+  process.env.NEXT_PUBLIC_MASK_AMOUNTS = "1";
 });

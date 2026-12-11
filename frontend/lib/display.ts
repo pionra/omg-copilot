@@ -3,6 +3,12 @@ export type DisplayOptions = {
   reveal?: boolean;
 };
 
+// Amount masking is off by default (decided 2026-12-11): public screens show the calendar text as is.
+// Set NEXT_PUBLIC_MASK_AMOUNTS=1 at build time to turn it back on. Read per call so tests can switch it.
+export function amountMaskingEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_MASK_AMOUNTS === "1";
+}
+
 const SENSITIVE_KEY = /(quote|vat|labor|salary|wage|amount|price|fee|cost|rate|견적|부가세|인건비|단가|금액|급여)/i;
 // A pay amount sits in brackets right after a person's name: 희관(60), 승훈(짐벌140), 임민(달리500).
 // Equipment brackets follow a model/count instead (EFP4 (1400+8375), cam4(짐벌1포함)) and stay visible.
@@ -27,7 +33,7 @@ const LABELLED_AMOUNT = /(?:견적|부가세|인건비|단가|금액|급여)\s*[
 
 /** Masks monetary values only at the presentation boundary. */
 export function maskSensitiveDisplay(value: unknown, options: DisplayOptions = {}): unknown {
-  if (options.reveal) return value;
+  if (options.reveal || !amountMaskingEnabled()) return value;
   if (typeof value === "string") {
     if (options.key && SENSITIVE_KEY.test(options.key)) return "●●";
     return maskQuoteLine(value.replace(PARENTHETICAL_AMOUNT, "$1($2●●)").replace(LABELLED_AMOUNT, "●●"));
