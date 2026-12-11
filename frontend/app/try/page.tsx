@@ -37,8 +37,8 @@ function evidenceDetails(value: unknown, fallbackSource: string) {
   return { evidence: String(value ?? "근거 없음"), confidence: "확인 필요", source: fallbackSource };
 }
 
-const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-23", end_date: "2026-12-23", location: "추(TD)-희관(60)", description: "24일 공연" };
-const completeExample = { title: "자우림콘서트-추(모티브)", date: "2026-12-18", end_date: "2026-12-20", location: "쌍(TD)-은석(90).상진(90).박성준(90).종인(90)", description: "EFP 3 (1700+4414)\ncam3+TD\n\n올림픽홀\n17일 세팅 리허설 -쌍,이서,규\n18-20일 공연\n\n1000" };
+const missingExample = { title: "크리스마스콘서트-추(EFP)", date: "2026-12-22", end_date: "2026-12-24", location: "추(TD)-희관(60)", description: "24일 공연" };
+const completeExample = { title: "자우림콘서트-추(모티브)", date: "2026-12-17", end_date: "2026-12-20", location: "쌍(TD)-은석(90).상진(90).박성준(90).종인(90)", description: "EFP 3 (1700+4414)\ncam3+TD\n\n올림픽홀\n17일 세팅 리허설 -쌍,이서,규\n18-20일 공연\n\n1000" };
 
 export default function TryPage() {
   const [form, setForm] = useState(missingExample);
